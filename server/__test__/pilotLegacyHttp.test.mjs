@@ -83,9 +83,11 @@ grantC005(['med-c']);
 grantA2(['rc-1']);
 sealPilot([{ id: 'g-a', mediators: ['med-a'], readers: GA_PILOT, followup: GA_FOLLOW }, { id: 'g-b', mediators: ['med-b'], readers: GB }]);
 
-const ports = await freePorts(2);
+const ports = await freePorts(3);
 const ORIGINS = ports.map((p) => `http://127.0.0.1:${p}`).join(',');
-const start = (port, i) => {
+// V9R C3-03R: S1 y S2 corren las funciones históricas con el seguimiento individual HABILITADO de forma expresa;
+// S3 (sección C3-03R) usa la configuración por defecto, en la que ese seguimiento no concede nada.
+const start = (port, i, extra = {}) => {
     const child = spawn(process.execPath, ['server/server.js'], { cwd: REPO, env: {
         ...process.env, NODE_ENV: 'test', PORT: String(port), CHP_DATA_DIR: P.data, USERS_DB: P.users, GROUPS_DB: P.groups, SCHOOLS_DB: P.schools,
         ACCESS_DB: P.access, CONTENT_DB: P.content, UPLOADS_ROOT: path.join(tmp, 'uploads'), ACCESS_FALLBACK_MODE: 'restricted', ALLOWED_ORIGINS: ORIGINS,
@@ -93,7 +95,7 @@ const start = (port, i) => {
         USER_AUDIT_DB: path.join(tmp, 'user_audit.json'), PROGRESS_SQLITE_PATH: P.progress, LEO_EVIDENCE_DB: P.evidence,
         EVENTS_SQLITE_PATH: P.events, INSIGHTS_SQLITE_PATH: P.insights, ARCHIVE_SQLITE_PATH: path.join(P.data, 'archive.db'),
         OFFLINE_ASSIGNMENT_DB_PATH: path.join(P.data, `offline-${i}.db`), IDENTITY_DB: path.join(P.data, `identity-${i}.db`),
-        IDENTITY_SQLITE_ENABLED: '0', IDENTITY_READ: 'json', CHP_A2_REGISTRY: REG, OPENAI_API_KEY: '', GEMINI_API_KEY: '', TTS_MODE: 'mock', AI_MODE: 'mock',
+        IDENTITY_SQLITE_ENABLED: '0', IDENTITY_READ: 'json', CHP_A2_REGISTRY: REG, OPENAI_API_KEY: '', GEMINI_API_KEY: '', TTS_MODE: 'mock', AI_MODE: 'mock', ...extra,
     } });
     const s = { child, base: `http://127.0.0.1:${port}`, out: '' };
     child.stdout.on('data', (d) => { s.out += d; }); child.stderr.on('data', (d) => { s.out += d; });
@@ -110,7 +112,9 @@ const login = async (s, id) => {
     if (r.status !== 200 || !m) throw new Error(`login ${id}: ${r.status}`);
     return `chp_session=${m[1]}`;
 };
-const S1 = start(ports[0], 1), S2 = start(ports[1], 2);
+const FOLLOWUP_ON = { CHP_PILOT_FOLLOWUP_ENABLED: '1' };
+const S1 = start(ports[0], 1, FOLLOWUP_ON), S2 = start(ports[1], 2, FOLLOWUP_ON);
+let S3 = null;
 const both = async (p, cookie) => [await get(S1, p, cookie), await get(S2, p, cookie)];
 const st = (rs) => rs.map((r) => `${r.status}:${r.text.slice(0, 300)}`).join(' | ');
 
@@ -290,6 +294,20 @@ try {
         ok('su sesión deja de valer en las dos réplicas', after.every((r) => r.status === 401), st(after));
     }
 
+    section('[C3-03R] configuración por defecto: nómina y resumen sí, seguimiento individual no');
+    {
+        S3 = start(ports[2], 3); await ready(S3);
+        const g3 = await get(S3, '/api/groups', C['med-a']), m3 = await get(S3, '/api/groups/g-a/members', C['med-a']), s3 = await get(S3, '/api/groups/g-a/analytics-summary', C['med-a']);
+        const m1 = await get(S1, '/api/groups/g-a/members', C['med-a']);
+        ok('la mediadora de piloto conserva su curso del corte y su nómina, la misma que con el seguimiento habilitado', g3.status === 200 && rosterOf(g3, 'g-a')?.rosterPilotLegacy === true
+            && m3.status === 200 && delivered(m3).length > 0 && delivered(m3).join() === delivered(m1).join(), st([g3, m3, m1]));
+        ok('resumen del curso: 200, sin filas de ningún lector (sin A2 no hay detalle individual)', s3.status === 200 && (s3.json?.readers || []).length === 0, st([s3]));
+        const ind = []; for (const p of INDIVIDUAL('ra-1')) ind.push(await get(S3, p, C['med-a']));
+        ok('seguimiento individual de un lector del corte: negado en todas las rutas históricas', denied(ind), st(ind));
+        ok('el lector del piloto sigue leyendo', (await get(S3, '/api/content/c1/access?userId=ra-1', C['ra-1'])).json?.allowed === true);
+        ok('la vía ordinaria (A2 y C005 acreditados) no cambia', open([await get(S3, '/api/students/rc-1/status', C['med-c'])]));
+    }
+
     section('[9] fin del régimen');
     {
         ok('antes: la mediadora de piloto conserva su curso', open(await both('/api/groups/g-a/members', C['med-a'])));
@@ -304,7 +322,7 @@ try {
 } catch (e) {
     fail++; console.error('  ✗ excepción', e?.stack || e, '\n', S1.out.slice(-1500));
 } finally {
-    for (const x of [S1, S2]) { try { x.child.kill('SIGKILL'); } catch { /* */ } }
+    for (const x of [S1, S2, S3]) { try { x?.child.kill('SIGKILL'); } catch { /* */ } }
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ }
 }
 console.log(`\npilotLegacyHttp (V9R-DEP1) — ${pass} ✓, ${fail} ✗`);

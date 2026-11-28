@@ -81,6 +81,13 @@ export const PILOT_VERSION = 'PILOT@1.0';
 export const PILOT_VERIFICATION = 'inventory';
 export const PILOT_MEDIUM = 'admin_record';
 export const PILOT_CAPACITIES = Object.freeze(['pilot_mediator', 'pilot_reader', 'pilot_reader_followup', 'pilot_seal']);
+// V9R C3-03R — decisión de Dirección: el régimen termina el 30-06-2027 inclusive (fecha de Bogotá), aunque el sello
+// siga vigente. Las cuentas no dependen de esta condición: solo terminan las funciones que concede.
+export const PILOT_REGIME_END = '2027-06-30';
+// V9R C3-03R — sin soporte jurídico verificable para consultar datos individuales de menores sin A2, el seguimiento
+// individual histórico (`pilot_reader_followup` como sustituto de A2) no concede nada salvo que la configuración lo
+// habilite expresamente. La nómina y el resumen del grupo (`mediator`, `reader`) no cambian. No borra ni revoca líneas.
+export const pilotFollowupEnabled = (env = process.env) => env?.CHP_PILOT_FOLLOWUP_ENABLED === '1';
 const PILOT_PREFIX = 'pilot-legacy\u001f';
 export const PILOT_SEAL_SUBJECT = `${PILOT_PREFIX}seal`;
 /** Sujeto de una pertenencia del corte. Nunca coincide con el id de una cuenta ni de una organización. */
@@ -248,7 +255,7 @@ export function decisionGate(env = process.env, now = Date.now()) {
     const today = dayOf(now);
     const stateOf = (kind, id) => (typeof id === 'string' && id ? registry.get(slot(subjectRef(id), kind)) ?? null : null);
     const pilotLive = (st, capacities) => !!st && st.status === 'granted' && st.verification === PILOT_VERIFICATION && st.version === PILOT_VERSION
-        && capacities.includes(st.capacity) && (st.validUntil === null || today <= st.validUntil);
+        && capacities.includes(st.capacity) && (st.validUntil === null || today <= st.validUntil) && today <= PILOT_REGIME_END;
     let sealed = null;
     const pilotSealed = () => (sealed ??= pilotLive(stateOf(PILOT_KIND, PILOT_SEAL_SUBJECT), ['pilot_seal']));
     return {
@@ -261,7 +268,7 @@ export function decisionGate(env = process.env, now = Date.now()) {
         pilot: (role, groupId, userId) => {
             if (typeof groupId !== 'string' || !groupId || typeof userId !== 'string' || !userId || !pilotSealed()) return false;
             const capacities = role === 'mediator' ? ['pilot_mediator'] : role === 'reader' ? ['pilot_reader', 'pilot_reader_followup']
-                : role === 'followup' ? ['pilot_reader_followup'] : [];
+                : role === 'followup' && pilotFollowupEnabled(env) ? ['pilot_reader_followup'] : [];
             return pilotLive(stateOf(PILOT_KIND, pilotSubject(groupId, userId)), capacities);
         },
         effective: (kind, id) => isEffective(stateOf(kind, id), today),

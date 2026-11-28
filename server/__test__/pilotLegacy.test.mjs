@@ -31,7 +31,10 @@ const section = (t) => console.log(`\n${t}`);
 const codeOf = (fn) => { try { fn(); return null; } catch (e) { return e.code; } };
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'chp_pilot_'));
-const newEnv = (name) => { const p = path.join(tmp, `${name}.jsonl`); fs.writeFileSync(p, ''); return { CHP_A2_REGISTRY: p, GAMIFICATION_EXCLUSION_REGISTRY: path.join(tmp, 'excl.jsonl') }; };
+// V9R C3-03R: los escenarios [1]–[n] prueban las funciones históricas con el seguimiento individual HABILITADO de
+// forma expresa (CHP_PILOT_FOLLOWUP_ENABLED=1). El comportamiento por defecto, restringido, está en la sección C3-03R.
+const newEnv = (name, { followup = true } = {}) => { const p = path.join(tmp, `${name}.jsonl`); fs.writeFileSync(p, '');
+    return { CHP_A2_REGISTRY: p, GAMIFICATION_EXCLUSION_REGISTRY: path.join(tmp, 'excl.jsonl'), ...(followup ? { CHP_PILOT_FOLLOWUP_ENABLED: '1' } : {}) }; };
 const NOW = Date.parse('2026-11-25T15:00:00Z'), DAY = 86_400_000, TODAY = R.dayOf(NOW);
 const add = (env, lines, now = NOW) => R.appendDecisions(lines, { env, now });
 const gate = (env, now = NOW) => R.decisionGate(env, now);
@@ -219,6 +222,28 @@ try {
     ok('añadir un instante a una línea anterior ⇒ registro no disponible', codeOf(() => gate(e7)) === 'A2_REGISTRY_UNAVAILABLE');
     fs.writeFileSync(e7.CHP_A2_REGISTRY, raw.replace(/"t":"[^"]+"/, '"t":"2020-01-01T00:00:00.000Z"'));
     ok('alterar el instante ⇒ registro no disponible', codeOf(() => gate(e7)) === 'A2_REGISTRY_UNAVAILABLE');
+
+    section('[C3-03R] continuidad del piloto hasta el 30-06-2027, sin seguimiento individual por defecto');
+    const off = newEnv('c3r', { followup: false });
+    add(off, [member('g-c3', 'med-c3', 'pilot_mediator'), member('g-c3', 'r-c3', 'pilot_reader_followup'), SEAL]);
+    const on = { ...off, CHP_PILOT_FOLLOWUP_ENABLED: '1' };
+    R.setPilotScopeResolver((id) => (id === 'med-c3' ? [{ groupId: 'g-c3', memberIds: ['r-c3'] }] : TODAY_GROUPS[id] ?? []));
+    const gOff = gate(off);
+    ok('por defecto el mediador del corte conserva la nómina y el resumen de su grupo', R.pilotMediatorOf(gOff, 'g-c3', 'med-c3') && R.pilotRosters(gOff, 'med-c3').get('g-c3')?.has('r-c3') === true);
+    ok('…y el lector del corte sigue en esa nómina', gOff.pilot('reader', 'g-c3', 'r-c3'));
+    ok('por defecto NO hay seguimiento individual del lector sin A2 (ni en la puerta A2 ni en el criterio único)',
+        !gOff.pilot('followup', 'g-c3', 'r-c3') && !R.a2Gate(off, NOW, { mediatorId: 'med-c3', pilot: true }).allows('r-c3')
+        && R.individualDisclosure(['r-c3'], { env: off, now: NOW, mediatorId: 'med-c3', pilot: true }).allowed.size === 0);
+    ok('la configuración lo habilita de forma expresa (reversible, sin tocar el registro)', R.a2Gate(on, NOW, { mediatorId: 'med-c3', pilot: true }).allows('r-c3'));
+    ok('el registro no cambió: ni se borra ni se revoca ninguna línea', gOff.state('PILOT_LEGACY', R.pilotSubject('g-c3', 'r-c3'))?.status === 'granted');
+    ok('Leo y voz siguen cerrados para el lector del piloto', JSON.stringify(optionalProcessingFor({ id: 'r-c3', roles: ['lector'] }, gOff)) === '{"leo":false,"voiceTranscription":false}');
+    const LAST = Date.parse('2027-06-30T20:00:00Z'), AFTER = Date.parse('2027-07-01T15:00:00Z');
+    ok('el 30-06-2027 el régimen sigue vigente', R.pilotMediatorOf(gate(off, LAST), 'g-c3', 'med-c3'));
+    ok('desde el 01-07-2027 termina solo: sin nómina de piloto ni seguimiento, aunque el sello siga y la configuración lo habilite',
+        !R.pilotMediatorOf(gate(off, AFTER), 'g-c3', 'med-c3') && R.pilotRosters(gate(on, AFTER), 'med-c3').size === 0
+        && !R.a2Gate(on, AFTER, { mediatorId: 'med-c3', pilot: true }).allows('r-c3'));
+    ok('una cuenta nueva no obtiene la condición (régimen sellado)', codeOf(() => add(off, [member('g-c3', 'r-new', 'pilot_reader')])) === 'PILOT_LEGACY_SEALED');
+    R.setPilotScopeResolver((id) => TODAY_GROUPS[id] ?? []);
 } catch (e) {
     console.error('  ✗ excepción inesperada', e);
     fail++;
