@@ -48,7 +48,13 @@ ok('`all` y vigencia: todos los lectores con seguimiento y todas las líneas con
 
 // La salida se carga tal cual con el operador de decisiones (aquí, su misma llamada) y el régimen queda cerrado.
 R.appendDecisions(lines);
-const v = run({ PILOT_MODE: 'verify' });
+// V9R C3-03P: el seguimiento individual del piloto solo concede algo con CHP_PILOT_FOLLOWUP_ENABLED=1. El recuento
+// histórico se verifica con él habilitado; por defecto el paquete declara 0 lectores con seguimiento efectivo.
+const vDef = run({ PILOT_MODE: 'verify', CHP_PILOT_FOLLOWUP_ENABLED: '' });
+const headDef = (() => { try { return JSON.parse(vDef.stdout.trim().split('\n')[0]); } catch { return null; } })();
+ok('verify por defecto: misma nómina, 0 con seguimiento efectivo', vDef.status === 0 && headDef?.ok === true && headDef.pertenenciasDeMediador === 2
+    && headDef.pertenenciasDeLector === 3 && headDef.conSeguimiento === 0, vDef.stdout + vDef.stderr);
+const v = run({ PILOT_MODE: 'verify', CHP_PILOT_FOLLOWUP_ENABLED: '1' });
 const head = (() => { try { return JSON.parse(v.stdout.trim().split('\n')[0]); } catch { return null; } })();
 ok('verify: sellado, 2 grupos, 2 pertenencias de mediador, 3 de lector y 2 con seguimiento', v.status === 0 && head?.ok === true && head.sellado === true && head.grupos === 2 && head.pertenenciasDeMediador === 2
     && head.pertenenciasDeLector === 3 && head.conSeguimiento === 2, v.stdout + v.stderr);
