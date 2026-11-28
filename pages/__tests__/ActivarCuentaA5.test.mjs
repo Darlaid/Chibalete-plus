@@ -82,11 +82,15 @@ if (M) {
     // Se quita el bloque A5 completo: ahora la explicación va antes de Sí/No y el bloque termina en «No autorizo».
     const TERMS_LABEL = `(${DOCS.terms.id}, v${DOCS.terms.version.split('@')[1]})`;
     const POLICY_LINE = `He leído y acepto la ${DOCS.policy.title} (001, v1.0). Esta aceptación es independiente de las autorizaciones anteriores y no las sustituye.`;
+    // V9R C5-03F: la versión del 004 la anuncia el servidor; en este render no hay respuesta de la API, así que la línea
+    // A1 no muestra ninguna (no hay versión por defecto). Solo ese rótulo se normaliza a la referencia; se comprueba abajo.
+    const DN_UNANNOUNCED = `A1 · Cuenta, lectura y funciones educativas informadas (${DOCS.dataNotice.title}).`;
+    const DN_REFERENCE = `A1 · Cuenta, lectura y funciones educativas informadas (${DOCS.dataNotice.title}, v1.0).`;
     const restSha = (() => {
         // V9R-DEP1: la frase de la Política 001 es la única adición; sin ella, el texto es el de la referencia.
         // CLOSE-07D.4B: la referencia se tomó con el 002 en 1.0; solo el número de versión del 002 se normaliza (su valor
         // se comprueba aparte, abajo). Cualquier otro cambio del texto sigue cambiando la huella.
-        const x = text(html).replace(`${POLICY_LINE} `, '').replace(TERMS_LABEL, '(002, v1.0)'); const a = x.indexOf('A5 ·'); const end = 'Sí, autorizo No autorizo'; const e = x.indexOf(end, a);
+        const x = text(html).replace(`${POLICY_LINE} `, '').replace(TERMS_LABEL, '(002, v1.0)').replace(DN_UNANNOUNCED, DN_REFERENCE); const a = x.indexOf('A5 ·'); const end = 'Sí, autorizo No autorizo'; const e = x.indexOf(end, a);
         return a >= 0 && e >= 0 ? createHash('sha256').update(x.slice(0, a) + x.slice(e + end.length)).digest('hex') : 'sin bloque A5';
     })();
     ok('fuera del bloque A5, el texto visible es el de 7402072 más, únicamente, la frase de aceptación de la Política 001', restSha === BASE_REST_SHA, restSha);
@@ -94,6 +98,8 @@ if (M) {
     ok('la Política 001 se acepta en su propia casilla, sin premarcar, aparte de términos y autorizaciones', count(html, /type="checkbox"/g) === 3 && !/type="checkbox"[^>]*checked/.test(html)
         && text(html).split(POLICY_LINE).length === 2);
     ok('el enlace al 004 sigue en la lista de documentos', t.includes(DOCS.dataNotice.title));
+    ok('sin respuesta de la API: A1 no muestra una versión del 004 por defecto y el botón de activar está deshabilitado (C5-03F)',
+        t.includes(DN_UNANNOUNCED) && !t.includes(`${DOCS.dataNotice.title}, v`) && /<button[^>]*type="submit"[^>]*disabled/.test(html));
 }
 
 // ── [P] registro de la decisión ──────────────────────────────────────────────

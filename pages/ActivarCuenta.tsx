@@ -98,6 +98,10 @@ const ActivarCuenta: React.FC = () => {
     // V9R CLOSE-07D.4B: la versión del 002 que se muestra y se envía es la que exige el servidor que atiende (la anuncia
     // /api/acceptance/documents): el front no tiene que cambiar en la misma ventana que la API al pasar a otra versión.
     const termsVersion = docOf('002')?.version || DOCS.terms.version;
+    // V9R C5-03F: lo mismo para el 004, que se muestra en A0/A1 y se envía con la activación. Sin versión por defecto: si
+    // la API no la anuncia no se envía, y el servidor (única autoridad) responde VERSION_MISMATCH en vez de registrarla.
+    const dataNoticeVersion = docOf('004')?.version || null;
+    const dataNoticeLabel = dataNoticeVersion ? `, v${versionOf(dataNoticeVersion)}` : '';
 
     const navigate = useNavigate();
 
@@ -157,7 +161,7 @@ const ActivarCuenta: React.FC = () => {
                     acceptance: {
                         terms, termsVersion,
                         policy, policyVersion: DOCS.policy.version,
-                        dataNoticeVersion: DOCS.dataNotice.version,
+                        ...(dataNoticeVersion ? { dataNoticeVersion } : {}),
                         ...(actingAs ? { actingAs } : {}),
                         adultDeclared,
                         ...(a0 ? { A0: a0 } : {}),
@@ -396,14 +400,14 @@ const ActivarCuenta: React.FC = () => {
 
                         {actingAs === 'legal_representative' && (
                             <div className={flag(required.includes('A0'))}>
-                                <span className="text-sm text-gray-800 dark:text-gray-100">A0 · Autorizo el tratamiento de mis datos como representante ({DOCS.dataNotice.id}, v{versionOf(DOCS.dataNotice.version)}).</span>
+                                <span className="text-sm text-gray-800 dark:text-gray-100">A0 · Autorizo el tratamiento de mis datos como representante ({DOCS.dataNotice.id}{dataNoticeLabel}).</span>
                                 <Choice name="A0" value={a0} onChange={setA0} options={[['yes', 'Sí'], ['no', 'No']]} />
                                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Verificaremos la representación antes de habilitar las funciones que la requieren.</p>
                             </div>
                         )}
 
                         <div className={flag(required.includes('A1'))}>
-                            <span className="text-sm text-gray-800 dark:text-gray-100">A1 · Cuenta, lectura y funciones educativas informadas ({DOCS.dataNotice.title}, v{versionOf(DOCS.dataNotice.version)}).</span>
+                            <span className="text-sm text-gray-800 dark:text-gray-100">A1 · Cuenta, lectura y funciones educativas informadas ({DOCS.dataNotice.title}{dataNoticeLabel}).</span>
                             <Choice name="A1" value={a1} onChange={setA1} options={[['yes', 'Sí, autorizo'], ['no', 'No autorizo']]} />
                         </div>
 

@@ -28,7 +28,11 @@ ok('A2 ofrece «No aplica» y aclara que es independiente de A1', src.includes("
 ok('términos (002) separados de las autorizaciones (004)', /DOCS\.terms\.title/.test(src) && /DOCS\.dataNotice\.title/.test(src));
 ok('el representante decide A0 y se le advierte la verificación', /name="A0"/.test(src) && /Verificaremos la representación/.test(src));
 ok('el compromiso 005 aparece cuando el servidor lo pide', /required\.includes\('C005'\)/.test(src));
-ok('envía las versiones exigidas (002: la que anuncia el servidor, CLOSE-07D.4B)', /const termsVersion = docOf\('002'\)\?\.version \|\| DOCS\.terms\.version;/.test(src) && /terms, termsVersion,/.test(src) && /v\{versionOf\(termsVersion\)\}/.test(src) && /dataNoticeVersion: DOCS\.dataNotice\.version/.test(src) && /mediatorVersion: DOCS\.mediator\.version/.test(src));
+ok('envía las versiones exigidas (002: la que anuncia el servidor, CLOSE-07D.4B)', /const termsVersion = docOf\('002'\)\?\.version \|\| DOCS\.terms\.version;/.test(src) && /terms, termsVersion,/.test(src) && /v\{versionOf\(termsVersion\)\}/.test(src) && /mediatorVersion: DOCS\.mediator\.version/.test(src))
+// V9R C5-03F — el 004 también: la versión que anuncia el servidor, sin valor por defecto, en lo que se envía y en lo que se muestra.
+ok('004: envía y muestra la versión que anuncia el servidor, sin versión por defecto (C5-03F)', /const dataNoticeVersion = docOf\('004'\)\?\.version \|\| null;/.test(src)
+    && /\.\.\.\(dataNoticeVersion \? \{ dataNoticeVersion \} : \{\}\)/.test(src) && (src.match(/\{dataNoticeLabel\}/g) || []).length === 2 && !/DOCS\.dataNotice\.version/.test(src));
+ok('una versión que cambió mientras la página estaba abierta: el servidor la rechaza y la pantalla pide recargar', /VERSION_MISMATCH: 'Los documentos cambiaron\. Recarga la página para ver la versión vigente\.'/.test(src));
 // V9R-DEP1 — aceptación propia de la Política 001.
 ok('la Política 001 tiene su propia casilla, sin premarcar', /const \[policy, setPolicy\] = useState\(false\)/.test(src) && /checked=\{policy\} onChange=\{\(e\) => setPolicy\(e\.target\.checked\)\}/.test(src));
 ok('…y se envía con su versión, aparte de términos y autorizaciones', /policy, policyVersion: DOCS\.policy\.version/.test(src) && /flag\(required\.includes\('P'\)\)/.test(src));
