@@ -19,6 +19,15 @@ export const ACCEPTANCE_DOCUMENTS = Object.freeze({
     mediator:   Object.freeze({ id: '005', version: '005@1.0', title: 'Compromiso de acceso y confidencialidad de mediadores' }),
 });
 
+/**
+ * V9R CLOSE-07D.4B — versiones anteriores de los términos (002) que siguen valiendo para lo ya aceptado con ellas:
+ * la constancia del checkout de un pedido pagado antes del cambio y la T que una cuenta ya tiene en el registro. No
+ * se someten a la versión nueva. Una aceptación NUEVA en la activación solo admite la vigente. Debe coincidir con
+ * CHPLUS_TERMS_PRIOR_VERSIONS de la tienda.
+ */
+export const TERMS_PRIOR_VERSIONS = Object.freeze([]);
+export const isAcceptedTermsVersion = (v) => v === ACCEPTANCE_DOCUMENTS.terms.version || TERMS_PRIOR_VERSIONS.includes(v);
+
 /** Opciones admitidas por decisión (sin valor por defecto: ninguna viene marcada). */
 export const DECISION_OPTIONS = Object.freeze({
     actingAs: Object.freeze(['titular', 'legal_representative']),

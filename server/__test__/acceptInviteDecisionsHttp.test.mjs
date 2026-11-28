@@ -143,7 +143,7 @@ try {
     ok('T y A1 efectivas; A2 no aplica (pendiente)', gate().effective('T', 'b2c-1') && gate().effective('A1', 'b2c-1') && gate().status('A2', 'b2c-1') === 'pending');
     const lines = regRaw().trim().split('\n').map((l) => JSON.parse(l));
     ok('evidencia: versión, fecha e instante, medio, calidad, verificación y referencia; la Política aparte', lines.length === 3 && lines.every((e) => e.w === 'in_app' && e.q === 'titular'
-        && e.x === 'self_authenticated' && /^ACT-/.test(e.r) && e.e === e.d) && lines[0].v === '002@1.0' && lines[1].v === '004@1.0'
+        && e.x === 'self_authenticated' && /^ACT-/.test(e.r) && e.e === e.d) && lines[0].v === DOCS.terms.version && lines[1].v === '004@1.0'
         && lines[2].k === 'P' && lines[2].v === '001@1.0' && lines.every((e) => !Number.isNaN(Date.parse(e.t)) && e.t.slice(0, 4) === e.d.slice(0, 4)) && gate().effective('P', 'b2c-1'), JSON.stringify(lines));
     ok('el registro no contiene el id ni el correo', !regRaw().includes('b2c-1') && !regRaw().includes('@fixture'));
     ok('el log del servidor enlaza la referencia sin nombres', new RegExp(`\\[ACCEPTANCE\\] user=b2c-1 ref=${lines[0].r} profile=titular kinds=T:granted,A1:granted`).test(r1.logs()) && !/Sint b2c-1/.test(r1.logs()));

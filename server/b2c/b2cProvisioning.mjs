@@ -30,7 +30,7 @@
  * tokens ni el secreto.
  */
 import crypto from 'node:crypto';
-import { ACCEPTANCE_DOCUMENTS } from '../../utils/acceptanceDocuments.mjs';
+import { ACCEPTANCE_DOCUMENTS, isAcceptedTermsVersion } from '../../utils/acceptanceDocuments.mjs';
 
 export const B2C_TEMPLATE_RULE_ID = 'access-b2c-lectores';
 export const B2C_PLANS = Object.freeze(['digital', 'mi_biblioteca']);
@@ -146,7 +146,8 @@ export function validateProvisionInput(body, nowMs) {
     if (b.termsAcceptance !== undefined) {
         const t = b.termsAcceptance;
         const at = t?.acceptedAt; // API-HARDEN-01: sin coerción — solo un entero en ms (ni cadenas ni arreglos)
-        if (!t || typeof t !== 'object' || t.version !== ACCEPTANCE_DOCUMENTS.terms.version) throw new B2cError(400, 'invalid_terms_acceptance');
+        // V9R CLOSE-07D.4B: la vigente o una anterior (pedido pagado antes del cambio); se registra con SU versión.
+        if (!t || typeof t !== 'object' || !isAcceptedTermsVersion(t.version)) throw new B2cError(400, 'invalid_terms_acceptance');
         // API-HARDEN-01: la tienda y la app tienen relojes distintos. Solo se tolera un adelanto pequeño y
         // acotado (TERMS_CLOCK_SKEW_MS); más allá, la fecha es futura y no acreditable. El valor no se altera.
         if (!Number.isInteger(at) || at < MIN_ACTIVATION_MS || at > nowMs + TERMS_CLOCK_SKEW_MS) throw new B2cError(400, 'invalid_terms_acceptance');
@@ -187,7 +188,7 @@ export function assertB2cDocumentsApproved({ docsStatus, termsAcceptance = null 
     if (!B2C_REQUIRED_DOCUMENTS.every(approved)) throw new B2cError(503, 'DOCUMENTS_NOT_APPROVED');
     if (termsAcceptance) {
         const terms = approved(ACCEPTANCE_DOCUMENTS.terms.id);
-        if (!terms || terms.version !== termsAcceptance.version) throw new B2cError(400, 'invalid_terms_acceptance');
+        if (!terms || !isAcceptedTermsVersion(termsAcceptance.version)) throw new B2cError(400, 'invalid_terms_acceptance');
     }
 }
 

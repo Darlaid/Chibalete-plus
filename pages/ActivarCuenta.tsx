@@ -95,6 +95,9 @@ const ActivarCuenta: React.FC = () => {
     }, []);
     const docOf = (id: string) => docs?.find((d) => d.id === id) ?? null;
     const baseDocsApproved = !!docs && ['001', '002'].every((id) => docOf(id)?.approved === true);
+    // V9R CLOSE-07D.4B: la versión del 002 que se muestra y se envía es la que exige el servidor que atiende (la anuncia
+    // /api/acceptance/documents): el front no tiene que cambiar en la misma ventana que la API al pasar a otra versión.
+    const termsVersion = docOf('002')?.version || DOCS.terms.version;
 
     const navigate = useNavigate();
 
@@ -152,7 +155,7 @@ const ActivarCuenta: React.FC = () => {
                 body: JSON.stringify({
                     token, password,
                     acceptance: {
-                        terms, termsVersion: DOCS.terms.version,
+                        terms, termsVersion,
                         policy, policyVersion: DOCS.policy.version,
                         dataNoticeVersion: DOCS.dataNotice.version,
                         ...(actingAs ? { actingAs } : {}),
@@ -441,7 +444,7 @@ const ActivarCuenta: React.FC = () => {
 
                         <label className={'flex items-start gap-2 text-sm text-gray-700 dark:text-gray-200 ' + flag(required.includes('T'))}>
                             <input type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} className="mt-1" />
-                            <span>Acepto los {DOCS.terms.title} ({DOCS.terms.id}, v{versionOf(DOCS.terms.version)}) y las condiciones de la oferta contratada.</span>
+                            <span>Acepto los {DOCS.terms.title} ({DOCS.terms.id}, v{versionOf(termsVersion)}) y las condiciones de la oferta contratada.</span>
                         </label>
                     </fieldset>
 

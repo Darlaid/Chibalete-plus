@@ -22,6 +22,7 @@ import path from 'node:path';
 import * as R from '../privacy/a2Registry.mjs';
 import { adminActivationAllowed, optionalProcessingFor, planActivationDecisions, policyOnFile } from '../privacy/acceptance.mjs';
 import { getSubjectKey } from '../gamification/subjectKey.mjs';
+import { ACCEPTANCE_DOCUMENTS as DOCS } from '../../utils/acceptanceDocuments.mjs';
 import { pilotLine } from './helpers/testA2.mjs';
 
 let pass = 0, fail = 0;
@@ -162,14 +163,14 @@ try {
     section('[6] constancia P (Política 001)');
     const e6 = newEnv('policy');
     const ctx = { today: TODAY, ref: 'ACT-sint-p' };
-    const adult = { terms: true, termsVersion: '002@1.0', policy: true, policyVersion: '001@1.0', dataNoticeVersion: '004@1.0', actingAs: 'titular', adultDeclared: true, A1: 'yes' };
+    const adult = { terms: true, termsVersion: DOCS.terms.version, policy: true, policyVersion: '001@1.0', dataNoticeVersion: '004@1.0', actingAs: 'titular', adultDeclared: true, A1: 'yes' };
     const reader = (id, extra = {}) => ({ id, roles: ['lector'], accountStatus: 'invited', ...extra });
     ok('sin aceptar la Política ⇒ falta P (no la aportan términos ni A1)', planActivationDecisions(reader('n-1'), { ...adult, policy: undefined }, ctx).required?.join() === 'P');
     ok('valor que no es true ⇒ falta P (nada premarcado)', planActivationDecisions(reader('n-1'), { ...adult, policy: 'true' }, ctx).required?.includes('P'));
     ok('otra versión de la Política ⇒ VERSION_MISMATCH sobre P', (() => { const p = planActivationDecisions(reader('n-1'), { ...adult, policyVersion: '001@0.9' }, ctx); return p.code === 'VERSION_MISMATCH' && p.required.join() === 'P'; })());
     const p1 = planActivationDecisions(reader('n-1'), adult, ctx);
     const pol = p1.decisions?.find((d) => d.kind === 'P');
-    ok('adulto: T, A1 y P, cada una con su documento', p1.ok && p1.decisions.map((d) => `${d.kind}:${d.version}`).join() === 'T:002@1.0,A1:004@1.0,P:001@1.0', JSON.stringify(p1.decisions));
+    ok('adulto: T, A1 y P, cada una con su documento', p1.ok && p1.decisions.map((d) => `${d.kind}:${d.version}`).join() === `T:${DOCS.terms.version},A1:004@1.0,P:001@1.0`, JSON.stringify(p1.decisions));
     ok('P: la cuenta, quien declara (titular autenticado), el acto y su referencia', pol.subjectId === 'n-1' && pol.capacity === 'titular' && pol.verification === 'self_authenticated' && pol.medium === 'in_app'
         && pol.actDay === TODAY && pol.requestRef === 'ACT-sint-p');
     const acks = add(e6, p1.decisions);
@@ -185,9 +186,9 @@ try {
     ok('menor: nadie la acepta como «titular»', planActivationDecisions(reader('menor-1', { loginId: 'lector.menor', representedBy: { email: 'adulto@fixture.invalid' } }), adult, ctx).code === 'REPRESENTATIVE_REQUIRED');
     add(e6, p2.decisions);
     ok('lo declarado por el representante no es efectivo hasta verificar (como A0/A1)', !gate(e6).effective('P', 'menor-1') && gate(e6).status('P', 'menor-1') === 'granted_unverified');
-    const pm = planActivationDecisions({ id: 'med-n', roles: ['mediador'], accountStatus: 'invited' }, { terms: true, termsVersion: '002@1.0', policy: true, policyVersion: '001@1.0', adultDeclared: true, mediatorCommitment: true, mediatorVersion: '005@1.0' }, ctx);
+    const pm = planActivationDecisions({ id: 'med-n', roles: ['mediador'], accountStatus: 'invited' }, { terms: true, termsVersion: DOCS.terms.version, policy: true, policyVersion: '001@1.0', adultDeclared: true, mediatorCommitment: true, mediatorVersion: '005@1.0' }, ctx);
     ok('mediador: T, C005 y P; P como titular, C005 como mediador', pm.ok && pm.decisions.map((d) => `${d.kind}:${d.capacity}`).join() === 'T:titular,C005:mediator,P:titular');
-    ok('mediador sin aceptar la Política ⇒ falta P', planActivationDecisions({ id: 'med-n', roles: ['mediador'] }, { terms: true, termsVersion: '002@1.0', adultDeclared: true, mediatorCommitment: true, mediatorVersion: '005@1.0' }, ctx).required?.join() === 'P');
+    ok('mediador sin aceptar la Política ⇒ falta P', planActivationDecisions({ id: 'med-n', roles: ['mediador'] }, { terms: true, termsVersion: DOCS.terms.version, adultDeclared: true, mediatorCommitment: true, mediatorVersion: '005@1.0' }, ctx).required?.join() === 'P');
     ok('ya aceptada en esta versión (reinvitación) ⇒ no se duplica', (() => { const p = planActivationDecisions(reader('n-1'), { ...adult, policy: undefined, policyVersion: undefined }, { ...ctx, policyAccepted: true }); return p.ok && !p.decisions.some((d) => d.kind === 'P'); })());
     ok('alta administrativa: A1 verificada sin P ⇒ no queda activa; con P verificada ⇒ sí', (() => {
         add(e6, [decision('adm-alta', 'A1', 'granted')]);

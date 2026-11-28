@@ -80,13 +80,17 @@ if (M) {
     const controls = (h) => (h.match(/<input [^>]*>/g) ?? []).map((i) => `${(i.match(/type="([^"]+)"/) ?? [])[1]}:${(i.match(/name="([^"]+)"/) ?? [])[1] ?? ''}:${(i.match(/value="([^"]+)"/) ?? [])[1] ?? ''}`).sort().join('|');
     ok('no aparecen casillas ni decisiones nuevas (controles de 7402072 más la casilla de la Política 001)', controls(html) === BASE_CONTROLS, controls(html));
     // Se quita el bloque A5 completo: ahora la explicación va antes de Sí/No y el bloque termina en «No autorizo».
+    const TERMS_LABEL = `(${DOCS.terms.id}, v${DOCS.terms.version.split('@')[1]})`;
     const POLICY_LINE = `He leído y acepto la ${DOCS.policy.title} (001, v1.0). Esta aceptación es independiente de las autorizaciones anteriores y no las sustituye.`;
     const restSha = (() => {
         // V9R-DEP1: la frase de la Política 001 es la única adición; sin ella, el texto es el de la referencia.
-        const x = text(html).replace(`${POLICY_LINE} `, ''); const a = x.indexOf('A5 ·'); const end = 'Sí, autorizo No autorizo'; const e = x.indexOf(end, a);
+        // CLOSE-07D.4B: la referencia se tomó con el 002 en 1.0; solo el número de versión del 002 se normaliza (su valor
+        // se comprueba aparte, abajo). Cualquier otro cambio del texto sigue cambiando la huella.
+        const x = text(html).replace(`${POLICY_LINE} `, '').replace(TERMS_LABEL, '(002, v1.0)'); const a = x.indexOf('A5 ·'); const end = 'Sí, autorizo No autorizo'; const e = x.indexOf(end, a);
         return a >= 0 && e >= 0 ? createHash('sha256').update(x.slice(0, a) + x.slice(e + end.length)).digest('hex') : 'sin bloque A5';
     })();
     ok('fuera del bloque A5, el texto visible es el de 7402072 más, únicamente, la frase de aceptación de la Política 001', restSha === BASE_REST_SHA, restSha);
+    ok(`la casilla de términos muestra la versión vigente del 002 ${TERMS_LABEL}, una sola vez`, text(html).split(TERMS_LABEL).length - 1 === 1);
     ok('la Política 001 se acepta en su propia casilla, sin premarcar, aparte de términos y autorizaciones', count(html, /type="checkbox"/g) === 3 && !/type="checkbox"[^>]*checked/.test(html)
         && text(html).split(POLICY_LINE).length === 2);
     ok('el enlace al 004 sigue en la lista de documentos', t.includes(DOCS.dataNotice.title));

@@ -22,7 +22,7 @@
  *    de activación más contraseña propia);
  *  - un contrato institucional (C003) no aporta A1 ni A2.
  */
-import { ACCEPTANCE_DOCUMENTS as DOCS, DECISION_OPTIONS as OPT } from '../../utils/acceptanceDocuments.mjs';
+import { ACCEPTANCE_DOCUMENTS as DOCS, DECISION_OPTIONS as OPT, isAcceptedTermsVersion } from '../../utils/acceptanceDocuments.mjs';
 
 const roleNames = (user) => (Array.isArray(user?.roles) ? user.roles : [user?.role]).filter(Boolean).map(String);
 export const isMediatorAccount = (user) => roleNames(user).some((r) => /mediador|profesor/i.test(r));
@@ -116,9 +116,13 @@ export function requiredDocumentIds(user) {
     return ['001', '002', '004'];
 }
 
-/** T vigente para la versión actual (p. ej. aceptada en la compra): no se vuelve a pedir al activar. */
+/**
+ * T vigente (p. ej. aceptada en la compra): no se vuelve a pedir al activar.
+ * V9R CLOSE-07D.4B: también la de una versión anterior que sigue valiendo (TERMS_PRIOR_VERSIONS): quien aceptó el
+ * 002@1.0 no queda sometido a la versión nueva por activar su cuenta o renovar después del cambio.
+ */
 export const termsOnFile = (gate, userId) => {
-    try { return gate.effective('T', userId) && gate.state('T', userId)?.version === DOCS.terms.version; } catch { return false; }
+    try { return gate.effective('T', userId) && isAcceptedTermsVersion(gate.state('T', userId)?.version); } catch { return false; }
 };
 
 /** V9R-DEP1 — Política 001 ya aceptada por esta cuenta en la versión vigente: no se vuelve a pedir al activar. */
