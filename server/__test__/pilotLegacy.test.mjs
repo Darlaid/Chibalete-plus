@@ -166,14 +166,14 @@ try {
     section('[6] constancia P (Política 001)');
     const e6 = newEnv('policy');
     const ctx = { today: TODAY, ref: 'ACT-sint-p' };
-    const adult = { terms: true, termsVersion: DOCS.terms.version, policy: true, policyVersion: '001@1.0', dataNoticeVersion: '004@1.0', actingAs: 'titular', adultDeclared: true, A1: 'yes' };
+    const adult = { terms: true, termsVersion: DOCS.terms.version, policy: true, policyVersion: '001@1.0', dataNoticeVersion: DOCS.dataNotice.version, actingAs: 'titular', adultDeclared: true, A1: 'yes' };
     const reader = (id, extra = {}) => ({ id, roles: ['lector'], accountStatus: 'invited', ...extra });
     ok('sin aceptar la Política ⇒ falta P (no la aportan términos ni A1)', planActivationDecisions(reader('n-1'), { ...adult, policy: undefined }, ctx).required?.join() === 'P');
     ok('valor que no es true ⇒ falta P (nada premarcado)', planActivationDecisions(reader('n-1'), { ...adult, policy: 'true' }, ctx).required?.includes('P'));
     ok('otra versión de la Política ⇒ VERSION_MISMATCH sobre P', (() => { const p = planActivationDecisions(reader('n-1'), { ...adult, policyVersion: '001@0.9' }, ctx); return p.code === 'VERSION_MISMATCH' && p.required.join() === 'P'; })());
     const p1 = planActivationDecisions(reader('n-1'), adult, ctx);
     const pol = p1.decisions?.find((d) => d.kind === 'P');
-    ok('adulto: T, A1 y P, cada una con su documento', p1.ok && p1.decisions.map((d) => `${d.kind}:${d.version}`).join() === `T:${DOCS.terms.version},A1:004@1.0,P:001@1.0`, JSON.stringify(p1.decisions));
+    ok('adulto: T, A1 y P, cada una con su documento', p1.ok && p1.decisions.map((d) => `${d.kind}:${d.version}`).join() === `T:${DOCS.terms.version},A1:${DOCS.dataNotice.version},P:001@1.0`, JSON.stringify(p1.decisions));
     ok('P: la cuenta, quien declara (titular autenticado), el acto y su referencia', pol.subjectId === 'n-1' && pol.capacity === 'titular' && pol.verification === 'self_authenticated' && pol.medium === 'in_app'
         && pol.actDay === TODAY && pol.requestRef === 'ACT-sint-p');
     const acks = add(e6, p1.decisions);
