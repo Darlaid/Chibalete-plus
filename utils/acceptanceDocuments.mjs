@@ -14,8 +14,8 @@
  */
 export const ACCEPTANCE_DOCUMENTS = Object.freeze({
     policy:     Object.freeze({ id: '001', version: '001@1.0', title: 'Política de tratamiento de datos personales' }),
-    terms:      Object.freeze({ id: '002', version: '002@1.0', title: 'Términos y condiciones de Chibalete+' }),
-    dataNotice: Object.freeze({ id: '004', version: '004@1.0', title: 'Información y autorización de tratamiento de datos' }),
+    terms:      Object.freeze({ id: '002', version: '002@1.1', title: 'Términos y condiciones de Chibalete+' }),
+    dataNotice: Object.freeze({ id: '004', version: '004@1.1', title: 'Información y autorización de tratamiento de datos' }),
     mediator:   Object.freeze({ id: '005', version: '005@1.0', title: 'Compromiso de acceso y confidencialidad de mediadores' }),
 });
 
@@ -25,7 +25,7 @@ export const ACCEPTANCE_DOCUMENTS = Object.freeze({
  * se someten a la versión nueva. Una aceptación NUEVA en la activación solo admite la vigente. Debe coincidir con
  * CHPLUS_TERMS_PRIOR_VERSIONS de la tienda.
  */
-export const TERMS_PRIOR_VERSIONS = Object.freeze([]);
+export const TERMS_PRIOR_VERSIONS = Object.freeze(['002@1.0']);
 export const isAcceptedTermsVersion = (v) => v === ACCEPTANCE_DOCUMENTS.terms.version || TERMS_PRIOR_VERSIONS.includes(v);
 
 /** Opciones admitidas por decisión (sin valor por defecto: ninguna viene marcada). */
