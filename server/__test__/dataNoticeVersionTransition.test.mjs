@@ -28,12 +28,17 @@ const variant = async (name, edit) => {
     fs.mkdirSync(path.join(root, 'server/privacy'), { recursive: true }); fs.mkdirSync(path.join(root, 'utils'), { recursive: true });
     fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
     fs.copyFileSync(path.join(REPO, 'server/privacy/acceptance.mjs'), path.join(root, 'server/privacy/acceptance.mjs'));
-    const docs = edit(fs.readFileSync(path.join(REPO, 'utils/acceptanceDocuments.mjs'), 'utf8'));
+    const docs = edit(base(fs.readFileSync(path.join(REPO, 'utils/acceptanceDocuments.mjs'), 'utf8')));
     fs.writeFileSync(path.join(root, 'utils/acceptanceDocuments.mjs'), docs);
     const D = await import(pathToFileURL(path.join(root, 'utils/acceptanceDocuments.mjs')).href);
     const A = await import(pathToFileURL(path.join(root, 'server/privacy/acceptance.mjs')).href);
     return { D, A };
 };
+// C5-06: con el código ya en 002@1.1 + 004@1.1, las variantes parten de la línea base 1.0 reconstruida (el texto
+// del cambio, invertido); el código real debe coincidir entonces con la variante combinada.
+const REAL_11 = (s) => s.includes("version: '004@1.1'");
+const base = (s) => (REAL_11(s) ? s.replace("version: '002@1.1'", "version: '002@1.0'").replace("version: '004@1.1'", "version: '004@1.0'")
+    .replace("export const TERMS_PRIOR_VERSIONS = Object.freeze(['002@1.0']);", "export const TERMS_PRIOR_VERSIONS = Object.freeze([]);") : s);
 const sub = (from, to) => (src) => { if (!src.includes(from)) throw new Error(`variante: falta «${from}»`); return src.replace(from, to); };
 
 try {
@@ -41,6 +46,9 @@ try {
     const v11 = await variant('v11', sub("version: '004@1.0'", "version: '004@1.1'"));
     const both = await variant('both', (s) => sub("export const TERMS_PRIOR_VERSIONS = Object.freeze([]);", "export const TERMS_PRIOR_VERSIONS = Object.freeze(['002@1.0']);")(
         sub("version: '002@1.0'", "version: '002@1.1'")(sub("version: '004@1.0'", "version: '004@1.1'")(s))));
+    const real = await import(pathToFileURL(path.join(REPO, 'utils/acceptanceDocuments.mjs')).href);
+    if (REAL_11(fs.readFileSync(path.join(REPO, 'utils/acceptanceDocuments.mjs'), 'utf8'))) ok('el código real es la variante combinada: 002@1.1 y 004@1.1, con 002@1.0 anterior',
+        real.ACCEPTANCE_DOCUMENTS.terms.version === '002@1.1' && real.ACCEPTANCE_DOCUMENTS.dataNotice.version === '004@1.1' && real.TERMS_PRIOR_VERSIONS.join() === '002@1.0');
     ok('variantes: el código actual exige 004@1.0; la simulada, 004@1.1; la combinada, 002@1.1 y 004@1.1 (con 002@1.0 anterior)',
         cur.D.ACCEPTANCE_DOCUMENTS.dataNotice.version === '004@1.0' && v11.D.ACCEPTANCE_DOCUMENTS.dataNotice.version === '004@1.1'
         && both.D.ACCEPTANCE_DOCUMENTS.terms.version === '002@1.1' && both.D.TERMS_PRIOR_VERSIONS.join() === '002@1.0');
