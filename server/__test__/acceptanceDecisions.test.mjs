@@ -41,7 +41,7 @@ try {
     section('[1] aceptación y autorización diferenciadas');
     const p1 = planActivationDecisions(lector('b2c-1'), adult, ctx);
     ok('titular adulto B2C: T, A1 y la Política (P), sin A2 (no aplica)', p1.ok && p1.decisions.map((d) => d.kind).join() === 'T,A1,P', JSON.stringify(p1));
-    ok(`T con ${DOCS.terms.version} (la vigente) y A1 con 004@1.0, mismo acto y referencia`, p1.decisions[0].version === DOCS.terms.version && p1.decisions[1].version === '004@1.0'
+    ok(`T con ${DOCS.terms.version} (la vigente) y A1 con ${DOCS.dataNotice.version}, mismo acto y referencia`, p1.decisions[0].version === DOCS.terms.version && p1.decisions[1].version === DOCS.dataNotice.version
         && p1.decisions.every((d) => d.actDay === TODAY && d.requestRef === 'ACT-sintetico-1' && d.medium === 'in_app'));
     ok('titular: autenticado por su enlace y contraseña', p1.decisions.every((d) => d.capacity === 'titular' && d.verification === 'self_authenticated'));
     write(p1);
