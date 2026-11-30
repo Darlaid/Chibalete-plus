@@ -503,6 +503,55 @@ export function withoutEditorialLocators(item) {
     return out;
 }
 
+// ────────────────────────────────────────────────────────────────────────────
+// CHP-CAT-01 B01 — CATÁLOGO UNIVERSAL
+//
+// Una regla vigente es HABILITACIÓN GENERAL (el lector accede al catálogo
+// general completo, incluidas las obras que se incorporen después) o
+// AUTORIZACIÓN PARTICULAR (solo sus títulos, como siempre). La regla no se
+// modifica: cambia lo que concede. Son generales, por su procedencia
+// documentada (docs/royalties/F2B_COMMERCIAL_MATRIX.md):
+//   - las suscripciones B2C (`rule.b2c`, cualquier plan) no revocadas ni
+//     pendientes; su vigencia sigue siendo `expiresAt`;
+//   - las materializaciones V6 Etapa 5 del acceso ordinario (`LEGACY_OPEN`):
+//     ids `access-v6-explicit-*` (grupos) y `access-v6-user-*` (usuarios).
+// Cualquier otra regla (pilotos, pruebas, plantilla B2C, regla de visibilidad
+// del administrador) sigue siendo particular.
+//
+// Catálogo general = obras `disponible` que no son material pedagógico
+// independiente (`classifyContentItem`): exactamente el conjunto que V6
+// materializó (89 títulos en producción el 2026-11-29, más lo posterior).
+// UNIVERSAL_CATALOG_PENDING_IDS: obras de alcance incierto (MÓDULO 1–3 del
+// Programa Integral: tipo `libro`, pero de la serie pedagógica MÓDULO 4–9);
+// conservan su comportamiento previo —solo por títulos explícitos— hasta que
+// Dirección decida.
+// ────────────────────────────────────────────────────────────────────────────
+export const GENERAL_CATALOG_RULE_ID_PREFIXES = Object.freeze(['access-v6-explicit-', 'access-v6-user-']);
+
+export const UNIVERSAL_CATALOG_PENDING_IDS = Object.freeze([
+    'content-1775693616679', // MÓDULO 1 - Fundamentos del modelo pedagógico
+    'content-1775693670295', // MÓDULO 2 - Desarrollo de la competencia lectora
+    'content-1775693733575', // MÓDULO 3 - Experiencia pedagógica y mediación lectora
+]);
+
+/** ¿Concede esta regla el catálogo general? (la vigencia la decide el llamador). */
+export function isGeneralCatalogGrant(rule) {
+    if (!rule || typeof rule !== 'object') return false;
+    if (rule.b2c && typeof rule.b2c === 'object') {
+        return rule.scope === 'user' && !rule.b2c.revokedAt && rule.b2c.pendingActivation !== true;
+    }
+    return typeof rule.id === 'string' && GENERAL_CATALOG_RULE_ID_PREFIXES.some(p => rule.id.startsWith(p));
+}
+
+/** ¿Pertenece esta obra al catálogo general? */
+export function isUniversalCatalogItem(item) {
+    return !!item && typeof item === 'object' && typeof item.id === 'string' &&
+        item.status === 'disponible' &&
+        !isPedagogyRestrictedItem(item) &&
+        !UNIVERSAL_CATALOG_PENDING_IDS.includes(item.id);
+}
+
+const NO_EXCLUSIONS = Object.freeze([]);
 
 /**
  * @param {{
@@ -513,9 +562,11 @@ export function withoutEditorialLocators(item) {
  *   USERS_DB: string,
  *   GROUPS_DB: string,
  *   ACCESS_DB: string,
+ *   CONTENT_DB?: string,   // CHP-CAT-01: sin él no hay catálogo universal (comportamiento previo)
+ *   resolveInstitutionalExclusions?: (rawUser: object, readStore: Function) => string[],
  * }} deps
  */
-export function createAccessService({ readJSON, log: logFn, normalizeUser, normalizeGroup, USERS_DB, GROUPS_DB, ACCESS_DB, fallbackMode = 'open' }) {
+export function createAccessService({ readJSON, log: logFn, normalizeUser, normalizeGroup, USERS_DB, GROUPS_DB, ACCESS_DB, CONTENT_DB = null, resolveInstitutionalExclusions = null, fallbackMode = 'open' }) {
 
     /**
      * Resuelve el catálogo efectivo de un usuario a través del Scope Engine.
@@ -533,7 +584,7 @@ export function createAccessService({ readJSON, log: logFn, normalizeUser, norma
         const users = readStore(USERS_DB);
         const rawUser = users.find(u => u.id === userId);
         if (!rawUser) {
-            return { titleIds: [], collectionIds: [], appliedRules: [], hasBroadAccess: false };
+            return { titleIds: [], collectionIds: [], appliedRules: [], hasBroadAccess: false, universal: false, excludedTitleIds: NO_EXCLUSIONS };
         }
         const user = normalizeUser(rawUser);
 
@@ -562,6 +613,7 @@ export function createAccessService({ readJSON, log: logFn, normalizeUser, norma
         const appliedRules = [];
         const effectiveTitleIds = new Set();
         const effectiveCollectionIds = new Set();
+        let universal = false;
 
         accessRules.forEach(rule => {
             // Ignorar reglas expiradas
@@ -579,19 +631,36 @@ export function createAccessService({ readJSON, log: logFn, normalizeUser, norma
 
             if (applies) {
                 appliedRules.push(rule.id);
+                if (isGeneralCatalogGrant(rule)) universal = true;
                 if (rule.titleIds)      rule.titleIds.forEach(id => effectiveTitleIds.add(id));
                 if (rule.collectionIds) rule.collectionIds.forEach(id => effectiveCollectionIds.add(id));
                 log(`[ACCESS] Rule applied: ${rule.id} via ${via} (+${rule.titleIds?.length || 0} titles, +${rule.collectionIds?.length || 0} collections)`, 'ACCESS');
             }
         });
 
-        log(`[ACCESS] Scope resolved for user ${userId}: ${appliedRules.length} rules → ${effectiveTitleIds.size} titles, ${effectiveCollectionIds.size} collections`, 'ACCESS');
+        // CHP-CAT-01 B01: una habilitación general concede el catálogo general
+        // vigente (incluye lo incorporado después de crear la regla).
+        if (universal && CONTENT_DB) {
+            const catalog = readStore(CONTENT_DB);
+            if (Array.isArray(catalog)) {
+                for (const item of catalog) if (isUniversalCatalogItem(item)) effectiveTitleIds.add(item.id);
+            }
+        }
+
+        // Exclusiones institucionales expresas: se restan de TODO lo concedido
+        // (generales y particulares), dentro del ámbito que decide el resolver.
+        const excluded = resolveInstitutionalExclusions ? (resolveInstitutionalExclusions(rawUser, readStore) || NO_EXCLUSIONS) : NO_EXCLUSIONS;
+        for (const id of excluded) effectiveTitleIds.delete(id);
+
+        log(`[ACCESS] Scope resolved for user ${userId}: ${appliedRules.length} rules → ${effectiveTitleIds.size} titles, ${effectiveCollectionIds.size} collections${universal ? ' (general catalog)' : ''}${excluded.length ? `, ${excluded.length} institutional exclusions` : ''}`, 'ACCESS');
 
         return {
             titleIds:      Array.from(effectiveTitleIds),
             collectionIds: Array.from(effectiveCollectionIds),
             appliedRules,
             hasBroadAccess: false,
+            universal,
+            excludedTitleIds: excluded,
         };
     }
 
@@ -621,6 +690,17 @@ export function createAccessService({ readJSON, log: logFn, normalizeUser, norma
             }
             log(`[ACCESS] user ${userId} → content ${contentId} → SCOPE_FALLBACK (open mode, no active rules)`, 'ACCESS');
             return { allowed: true, legacyFallback: true, reason: 'Sin reglas estrictas aplicables. Evaluando fallback legacy...' };
+        }
+
+        // CHP-CAT-01 B01: la exclusión institucional prevalece sobre títulos y colecciones.
+        if (scopeData.excludedTitleIds && scopeData.excludedTitleIds.includes(contentId)) {
+            log(`[ACCESS] user ${userId} → content ${contentId} → DENIED via INSTITUTIONAL_EXCLUSION`, 'ACCESS');
+            return {
+                allowed: false,
+                legacyFallback: false,
+                via: 'INSTITUTIONAL_EXCLUSION',
+                reason: 'Contenido no disponible en el catálogo de tu institución.',
+            };
         }
 
         // Concesión por título directo

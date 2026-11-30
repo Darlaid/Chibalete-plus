@@ -241,8 +241,10 @@ async function main() {
             bookIds(m).length < CONTENT.length);
 
         const adm = await json(await GET('adm-a', '/api/library/institutional'));
-        ok('§14 · el administrador tampoco obtiene lectura automática',
-            bookIds(adm).join(',') === 'c-1', JSON.stringify(bookIds(adm)));
+        // CHP-CAT-01 B01 (Plan §3.4): el administrador consulta todo el catálogo administrable
+        // (misma decisión ADMIN_ROLE del preflight); el mediador sigue sin bypass (I4).
+        ok('§14 · el administrador ve todas las referencias de su organización, también sin regla',
+            bookIds(adm).includes('c-1') && bookIds(adm).includes('c-nadie'), JSON.stringify(bookIds(adm)));
     }
 
     // ── INSTITUTIONAL: ESCRITURA ────────────────────────────────────────────
@@ -449,7 +451,7 @@ async function main() {
             bookIds(p10).join(',') === 'c-1', JSON.stringify(bookIds(p10)));
 
         const p11 = await POST('adm-a', '/api/library/personal/references', { bookId: 'c-nadie' });
-        ok('P11 · el administrador NO puede añadir contenido sin entitlement', p11.status === 403, String(p11.status));
+        ok('P11 · el administrador puede guardar cualquier obra administrable (CHP-CAT-01 §3.4)', p11.status === 201, String(p11.status));
         const p11b = await POST('med-a', '/api/library/personal/references', { bookId: 'c-nadie' });
         ok('P11 · el mediador tampoco', p11b.status === 403, String(p11b.status));
         const p11c = await POST('adm-a', '/api/library/personal/references', { bookId: 'c-1' });

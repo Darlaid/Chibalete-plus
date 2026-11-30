@@ -1,0 +1,260 @@
+/**
+ * catalogUniversalAccess.test.mjs — CHP-CAT-01 B01 (01.01 + 01.02).
+ *
+ * Catálogo universal sobre el motor de acceso existente, con fixtures
+ * sintéticos (servidor real, stores temporales, modo restringido). Fija:
+ *   - habilitación general (B2C de cualquier plan; materialización V6) ⇒ catálogo
+ *     general completo, incluidas obras incorporadas después de la regla;
+ *   - autorizaciones particulares (piloto, club, prueba) ⇒ solo sus títulos;
+ *   - vencidas, revocadas, pendientes, sin reglas ⇒ nada;
+ *   - administración ⇒ todo el catálogo administrable sin regla estática;
+ *   - exclusiones de Gestión de Colegios → Catálogo efectivas en servidor
+ *     (catálogo, preflight, EPUB y /uploads) solo para estudiantes de ese colegio;
+ *   - material pedagógico independiente y obras no disponibles fuera del catálogo
+ *     general; MÓDULO 1–3 conservan su comportamiento previo.
+ */
+import './helpers/testMode.mjs';
+import { spawn } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+let pass = 0, fail = 0;
+const ok = (l, c, h = '') => c ? (console.log('  ✓', l), pass++) : (console.error('  ✗', l, h), fail++);
+const section = (t) => console.log(`\n${t}`);
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'chp_cat01_'));
+const P = {
+    data: path.join(tmp, 'data'),
+    users: path.join(tmp, 'users.json'),
+    groups: path.join(tmp, 'groups.json'),
+    schools: path.join(tmp, 'schools.json'),
+    access: path.join(tmp, 'access.json'),
+    content: path.join(tmp, 'content.json'),
+    uploads: path.join(tmp, 'uploads'),
+};
+fs.mkdirSync(P.data, { recursive: true });
+const write = (p, v) => fs.writeFileSync(p, JSON.stringify(v, null, 2));
+
+const MOD1 = 'content-1775693616679'; // MÓDULO 1 (alcance pendiente de decisión)
+const DRAC = 'c-drac';                // Drácula: EPUB sin PDF, editorial externa, nunca en una lista
+const CONTENT = [
+    { id: 'c-own', tipo: 'libro', titulo: 'Propio PDF', autor: 'A', status: 'disponible', publisherId: 'pub-chib', url_recurso: '/uploads/c-own/a.pdf' },
+    { id: 'c-album', tipo: 'libro_album', titulo: 'Álbum', autor: 'A', status: 'disponible', publisherId: 'pub-chib' },
+    { id: 'c-exp', tipo: 'articulo_pedagogico', standalone: false, titulo: 'Nodo de Experiencia', autor: 'A', status: 'disponible' },
+    { id: 'c-excl', tipo: 'libro', titulo: 'Excluida en Alfa', autor: 'A', status: 'disponible', publisherId: 'pub-chib' },
+    { id: MOD1, tipo: 'libro', titulo: 'MÓDULO 1', autor: 'Chibalete Editores', status: 'disponible', publisherId: 'pub-chib' },
+    { id: 'c-ped', tipo: 'articulo_pedagogico', titulo: 'Pedagogía independiente', autor: 'A', status: 'disponible' },
+    { id: 'c-proc', tipo: 'libro', titulo: 'En proceso', autor: 'A', status: 'procesando' },
+    { id: DRAC, tipo: 'libro', titulo: 'Drácula', autor: 'Bram Stoker', status: 'disponible', standalone: true,
+      publisherId: 'pub-gutenberg', url_recurso: '', epub_url: `/uploads/${DRAC}/dracula.epub`,
+      texto_plano_url: `/uploads/${DRAC}/canonical/book.txt`, canonicalBookUrl: `/uploads/${DRAC}/canonical/book.json` },
+];
+// Listas estáticas «históricas»: ninguna conoce Drácula.
+const V6_LIST = ['c-own', 'c-album', 'c-exp', 'c-excl', MOD1];
+const B2C_LIST = ['c-own', 'c-album', 'c-exp', 'c-excl'];
+const FUTURE = Date.now() + 365 * 864e5;
+const PAST = Date.now() - 864e5;
+const b2c = (id, user, plan, extra = {}, expiresAt = FUTURE) => ({
+    id, scope: 'user', scopeId: user, titleIds: [...B2C_LIST], collectionIds: [], expiresAt,
+    b2c: { orderId: id, productId: plan === 'digital' ? 345 : 346, plan, source: 'production', activationAt: Date.now() - 1000, expiresAt, templateRuleId: 'access-b2c-lectores', ...extra },
+});
+const RULES = [
+    { id: 'access-v6-explicit-group-g-alfa', scope: 'group', scopeId: 'g-alfa', titleIds: [...V6_LIST], collectionIds: [], expiresAt: null },
+    { id: 'access-v6-explicit-group-g-beta', scope: 'group', scopeId: 'g-beta', titleIds: [...V6_LIST], collectionIds: [], expiresAt: null },
+    { id: 'access-v6-user-lec-solo', scope: 'user', scopeId: 'lec-solo', titleIds: [...V6_LIST], collectionIds: [], expiresAt: null },
+    { id: 'access-b2c-lectores', scope: 'group', scopeId: 'g-b2c-tpl', titleIds: [...B2C_LIST], collectionIds: [], expiresAt: null },
+    b2c('access-b2c-production-order-1', 'b2c-dig', 'digital'),
+    b2c('access-b2c-production-order-2', 'b2c-mib', 'mi_biblioteca'),
+    b2c('access-b2c-production-order-3', 'b2c-exp', 'digital', {}, PAST),
+    b2c('access-b2c-production-order-4', 'b2c-rev', 'digital', { revokedAt: PAST, revokeReason: 'cancelled' }, PAST),
+    b2c('access-b2c-production-order-5', 'b2c-pend', 'digital', { activationAt: null, pendingActivation: true }, 0),
+    b2c('access-b2c-production-order-6', 'lec-dual', 'digital'),
+    { id: 'access-pilot-epub-lec-pilot', scope: 'user', scopeId: 'lec-pilot', titleIds: ['c-own'], collectionIds: [], expiresAt: FUTURE },
+    { id: 'r-club-particular', scope: 'group', scopeId: 'g-club', titleIds: ['c-album'], collectionIds: [], expiresAt: null },
+    { id: 'lt-access-v2', scope: 'group', scopeId: 'g-lt', titleIds: [...V6_LIST], collectionIds: [], expiresAt: 1 },
+];
+const L = (id, extra = {}) => ({ id, roles: ['lector'], accountStatus: 'active', ...extra });
+const USERS = [
+    { id: 'adm', roles: ['administrador'], accountStatus: 'active' },
+    { id: 'med', roles: ['mediador'], organizationId: 'org-alfa', colegio: 'Colegio Alfa', accountStatus: 'active' },
+    L('lec-alfa', { organizationId: 'org-alfa', colegio: 'Colegio Alfa' }),
+    L('lec-alfa2', { organizationId: 'org-alfa', colegio: 'Colegio Alfa' }),
+    L('lec-beta', { organizationId: 'org-beta', colegio: 'Colegio Beta' }),
+    L('lec-moved', { organizationId: 'org-beta', colegio: 'Colegio Alfa' }), // texto de colegio viejo
+    L('lec-solo', { organizationId: 'org-beta', colegio: 'Colegio Beta' }),
+    L('b2c-dig'), L('b2c-mib'), L('b2c-exp'), L('b2c-rev'), L('b2c-pend'),
+    L('lec-dual', { organizationId: 'org-alfa', colegio: 'Colegio Alfa' }),
+    L('lec-pilot'), L('lec-club'), L('lec-lt'), L('lec-none'),
+];
+const G = (id, members, extra = {}) => ({ id, type: 'course', mediatorIds: [], memberIds: members, studentIds: members, ...extra });
+const GROUPS = [
+    G('g-alfa', ['lec-alfa', 'lec-alfa2'], { organizationId: 'org-alfa', school: 'Colegio Alfa', mediatorIds: ['med'] }),
+    G('g-beta', ['lec-beta', 'lec-moved'], { organizationId: 'org-beta', school: 'Colegio Beta' }),
+    G('g-club', ['lec-club'], { type: 'club' }),
+    G('g-lt', ['lec-lt'], { organizationId: 'lt-org' }),
+    G('g-b2c-tpl', []),
+];
+write(P.users, USERS);
+write(P.groups, GROUPS);
+write(P.schools, [{ id: 'org-alfa', name: 'Colegio Alfa' }, { id: 'org-beta', name: 'Colegio Beta' }]);
+write(P.access, RULES);
+write(P.content, CONTENT);
+write(path.join(P.data, 'school_configs.json'), [{ schoolName: 'Colegio Alfa', hiddenContentIds: ['c-excl'] }]);
+for (const [rel, body] of [[`${DRAC}/dracula.epub`, 'PK\u0003\u0004epub'], [`${DRAC}/canonical/book.txt`, 'DRACULA'], ['c-excl/e.txt', 'EXCL'], ['c-own/a.pdf', '%PDF-1.4']]) {
+    fs.mkdirSync(path.dirname(path.join(P.uploads, rel)), { recursive: true });
+    fs.writeFileSync(path.join(P.uploads, rel), body);
+}
+CONTENT.find(c => c.id === 'c-excl').texto_plano_url = '/uploads/c-excl/e.txt';
+write(P.content, CONTENT);
+
+function spawnApi(port) {
+    const d = P.data;
+    const child = spawn(process.execPath, ['server/server.js'], {
+        cwd: REPO,
+        env: {
+            ...process.env,
+            NODE_ENV: 'test', PORT: String(port), CHP_DATA_DIR: d,
+            USERS_DB: P.users, GROUPS_DB: P.groups, SCHOOLS_DB: P.schools,
+            ACCESS_DB: P.access, CONTENT_DB: P.content, UPLOADS_ROOT: P.uploads,
+            USER_AUDIT_DB: path.join(d, 'user_audit.json'),
+            PROGRESS_SQLITE_PATH: path.join(d, 'progress.db'),
+            EVENTS_SQLITE_PATH: path.join(d, 'events.db'),
+            ARCHIVE_SQLITE_PATH: path.join(d, 'events.archive.db'),
+            INSIGHTS_SQLITE_PATH: path.join(d, 'insights.db'),
+            OFFLINE_ASSIGNMENT_DB_PATH: path.join(d, 'offline_assignments.db'),
+            IDENTITY_DB: path.join(d, 'identity.db'),
+            SESSIONS_DB: path.join(d, 'sessions.db'),
+            LEO_EVIDENCE_DB: path.join(d, 'leo_evidence_db.json'),
+            ROYALTIES_DB: path.join(d, 'royalties.db'),
+            UPLOADS_AUTHZ_MODE: 'strict', // como producción (CP-3)
+            ACCESS_FALLBACK_MODE: 'restricted',
+            SESSION_AUTH_MODE: 'off',
+            OPENAI_API_KEY: '', GEMINI_API_KEY: '',
+        },
+    });
+    let bootLog = '';
+    child.stdout.on('data', x => { bootLog += x; });
+    child.stderr.on('data', x => { bootLog += x; });
+    child._boot = () => bootLog;
+    return child;
+}
+async function waitHealthy(base, child) {
+    for (let i = 0; i < 150; i++) {
+        if (child.exitCode !== null) throw new Error(`server rc=${child.exitCode}\n${child._boot().slice(-2000)}`);
+        try { const r = await fetch(`${base}/api/health`); if (r.ok) return; } catch { /* arrancando */ }
+        await sleep(400);
+    }
+    throw new Error(`nunca healthy\n${child._boot().slice(-2000)}`);
+}
+
+const PORT = 5500 + (process.pid % 80);
+const BASE = `http://127.0.0.1:${PORT}`;
+const H = (uid) => ({ 'x-user-id': uid });
+const catalog = async (uid) => {
+    const r = await fetch(`${BASE}/api/content/my-catalog`, { headers: H(uid) });
+    const b = await r.json().catch(() => null);
+    return { status: r.status, ids: (b?.catalog || []).map(x => x.id).sort(), publishers: (b?.publishers || []).map(p => p.id).sort() };
+};
+const access = async (uid, id) => {
+    const r = await fetch(`${BASE}/api/content/${id}/access?userId=${encodeURIComponent(uid)}`, { headers: H(uid) });
+    const b = await r.json().catch(() => null);
+    return r.status === 200 && b?.allowed === true;
+};
+const epub = async (uid, id) => (await fetch(`${BASE}/api/content/${id}/epub`, { headers: H(uid) })).status;
+const asset = async (uid, uri) => (await fetch(`${BASE}/api/internal/uploads-authz`, { headers: { ...H(uid), 'x-original-uri': uri } })).status;
+const has = (c, id) => c.ids.includes(id);
+const GENERAL_NOW = ['c-album', 'c-drac', 'c-excl', 'c-exp', 'c-own'];
+const sameAs = (c, want) => JSON.stringify(c.ids) === JSON.stringify([...want].sort());
+
+async function until(uid, pred, maxMs = 45000) {
+    const t0 = Date.now();
+    let last;
+    while (Date.now() - t0 < maxMs) { last = await catalog(uid); if (pred(last)) return { ...last, ms: Date.now() - t0 }; await sleep(1000); }
+    return { ...last, ms: Date.now() - t0, timeout: true };
+}
+
+let api;
+async function main() {
+    api = spawnApi(PORT);
+    await waitHealthy(BASE, api);
+
+    section('[1] B2C: Digital y Mi biblioteca = catálogo general completo (incluida la obra nunca listada)');
+    const dig = await catalog('b2c-dig');
+    const mib = await catalog('b2c-mib');
+    ok('Digital vigente → catálogo general completo', sameAs(dig, GENERAL_NOW), JSON.stringify(dig.ids));
+    ok('Mi biblioteca vigente → catálogo idéntico a Digital', JSON.stringify(mib.ids) === JSON.stringify(dig.ids), JSON.stringify(mib.ids));
+    ok('Drácula (EPUB sin PDF, editorial externa) en el catálogo B2C', has(dig, DRAC));
+    ok('preflight Drácula → permitido (Digital)', await access('b2c-dig', DRAC));
+    ok('EPUB de Drácula → 200 (Digital)', (await epub('b2c-dig', DRAC)) === 200);
+    ok('lector exclusivamente B2C no hereda exclusiones institucionales (c-excl)', has(dig, 'c-excl') && await access('b2c-dig', 'c-excl'));
+    ok('MÓDULO 1 conserva su comportamiento: fuera de B2C', !has(dig, MOD1) && !(await access('b2c-dig', MOD1)));
+    ok('pedagogía independiente fuera del catálogo B2C y denegada', !has(dig, 'c-ped') && !(await access('b2c-dig', 'c-ped')));
+    ok('obra no disponible (procesando) fuera del catálogo B2C', !has(dig, 'c-proc'));
+
+    section('[2] vencidas, revocadas, pendientes, sin reglas, prueba de carga: sin ampliación');
+    for (const u of ['b2c-exp', 'b2c-rev', 'b2c-pend', 'lec-none', 'lec-lt']) {
+        const c = await catalog(u);
+        ok(`${u} → catálogo vacío y Drácula denegado`, c.ids.length === 0 && !(await access(u, DRAC)) && (await epub(u, DRAC)) === 403, JSON.stringify(c.ids));
+    }
+
+    section('[3] autorizaciones particulares: solo sus títulos');
+    const pilot = await catalog('lec-pilot');
+    ok('regla piloto de 1 título → solo ese título', sameAs(pilot, ['c-own']), JSON.stringify(pilot.ids));
+    ok('regla piloto no da Drácula', !(await access('lec-pilot', DRAC)));
+    const club = await catalog('lec-club');
+    ok('regla particular de club → solo su título', sameAs(club, ['c-album']), JSON.stringify(club.ids));
+
+    section('[4] institucional: catálogo completo por defecto, exclusiones expresas efectivas');
+    const beta = await catalog('lec-beta');
+    ok('colegio sin exclusiones → catálogo general + títulos explícitos (MÓDULO 1)', sameAs(beta, [...GENERAL_NOW, MOD1]), JSON.stringify(beta.ids));
+    ok('otro colegio no hereda la exclusión de Alfa', has(beta, 'c-excl') && await access('lec-beta', 'c-excl'));
+    const alfa = await catalog('lec-alfa');
+    ok('colegio con exclusión → obra excluida fuera del catálogo', !has(alfa, 'c-excl'), JSON.stringify(alfa.ids));
+    ok('… y denegada en el preflight', !(await access('lec-alfa', 'c-excl')));
+    { const s = await asset('lec-alfa', '/uploads/c-excl/e.txt'); ok('… y en /uploads (texto) → 403', s === 403, String(s)); }
+    ok('obra nueva (Drácula) disponible en el colegio con exclusiones', has(alfa, DRAC) && await access('lec-alfa', DRAC) && (await epub('lec-alfa', DRAC)) === 200);
+    ok('… y su texto canónico servible por /uploads', (await asset('lec-alfa', `/uploads/${DRAC}/canonical/book.txt`)) === 204);
+    ok('la exclusión aplica a todo estudiante del colegio (lec-alfa2)', !has(await catalog('lec-alfa2'), 'c-excl'));
+    ok('texto de colegio viejo con organización de otro colegio → sin la exclusión ajena', has(await catalog('lec-moved'), 'c-excl'));
+    ok('materialización V6 por usuario → catálogo general', has(await catalog('lec-solo'), DRAC));
+    ok('precedencia: estudiante de Alfa con suscripción propia → la exclusión expresa se mantiene', !has(await catalog('lec-dual'), 'c-excl') && !(await access('lec-dual', 'c-excl')));
+    ok('… y recibe el catálogo general (Drácula)', has(await catalog('lec-dual'), DRAC));
+
+    section('[5] administración y mediación');
+    const adm = await catalog('adm');
+    ok('administrador sin regla → todo el catálogo administrable', sameAs(adm, CONTENT.map(c => c.id)), JSON.stringify(adm.ids));
+    ok('administrador lee Drácula', await access('adm', DRAC) && (await epub('adm', DRAC)) === 200);
+    const med = await catalog('med');
+    ok('mediador de un grupo con asignación ordinaria → catálogo general (la exclusión es de estudiantes)', has(med, DRAC) && has(med, 'c-excl'), JSON.stringify(med.ids));
+
+    section('[6] obra incorporada después: entra sola, sin tocar reglas ni colegios');
+    const accessBefore = fs.readFileSync(P.access, 'utf8');
+    const schoolBefore = fs.readFileSync(path.join(P.data, 'school_configs.json'), 'utf8');
+    write(P.content, [...CONTENT, { id: 'c-new', tipo: 'libro', titulo: 'Nueva obra', autor: 'X', status: 'disponible', publisherId: 'pub-gutenberg' }]);
+    const digNew = await until('b2c-dig', c => has(c, 'c-new'));
+    ok('suscriptor anterior a la obra → acceso automático', has(digNew, 'c-new') && await access('b2c-dig', 'c-new'), `${digNew.ms} ms ${digNew.timeout ? 'TIMEOUT' : ''}`);
+    ok('lector de colegio con exclusiones → acceso automático', has(await catalog('lec-alfa'), 'c-new'));
+    const rules2 = JSON.parse(fs.readFileSync(P.access, 'utf8'));
+    rules2.push(b2c('access-b2c-production-order-7', 'b2c-new', 'mi_biblioteca'));
+    const users2 = JSON.parse(fs.readFileSync(P.users, 'utf8')); users2.push(L('b2c-new')); write(P.users, users2);
+    write(P.access, rules2);
+    const fut = await until('b2c-new', c => has(c, 'c-new'));
+    ok('suscriptor futuro → catálogo con la obra nueva', has(fut, 'c-new') && has(fut, DRAC), JSON.stringify(fut.ids));
+    ok('los títulos de las reglas existentes no se modificaron', JSON.stringify(JSON.parse(accessBefore)) === JSON.stringify(rules2.slice(0, -1)));
+    ok('la configuración de colegios no se modificó', fs.readFileSync(path.join(P.data, 'school_configs.json'), 'utf8') === schoolBefore);
+    ok('nadie sin habilitación gana la obra nueva', (await catalog('lec-none')).ids.length === 0 && !(await access('lec-pilot', 'c-new')));
+}
+
+try { await main(); }
+catch (e) { console.error(e); fail++; }
+finally {
+    try { api?.kill('SIGTERM'); } catch { /* */ }
+    await sleep(300);
+    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ }
+}
+console.log(`\ncatalogUniversalAccess — ${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

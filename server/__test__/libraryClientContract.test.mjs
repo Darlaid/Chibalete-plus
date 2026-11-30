@@ -314,17 +314,19 @@ async function main() {
         ok('§8 · el cliente lo traduce sin filtrar reglas',
             libraryErrorText(noAuth.status, noAuth.body) === LIBRARY_ERROR_TEXT.not_available);
 
+        // CHP-CAT-01 B01 (Plan §3.4): el administrador consulta y guarda todo el catálogo
+        // administrable (decisión ADMIN_ROLE del preflight). El mediador sigue sin bypass.
         const admin = await addPersonal('adm-a', 'c-nadie');
-        ok('PUI8 · el administrador tampoco puede', admin.status === 403, String(admin.status));
+        ok('PUI8 · el administrador puede guardar una obra administrable sin regla', admin.status === 201, String(admin.status));
         const med = await addPersonal('med-a', 'c-nadie');
         ok('PUI8 · el mediador tampoco', med.status === 403, String(med.status));
 
         const adminView = await getPersonal('adm-a');
-        ok('PUI8 · el administrador no recibe una biblioteca personal ampliada',
-            isLayerViewEmpty(adminView.view));
+        ok('PUI8 · la biblioteca personal del administrador muestra lo que guardó',
+            ids(adminView.view).includes('c-nadie'), JSON.stringify(ids(adminView.view)));
         const adminInst = await getInstitutional('adm-a');
-        ok('PUI8 · …ni una institucional ampliada: solo lo que su entitlement autoriza',
-            !ids(adminInst.view).includes('c-solo-med'), JSON.stringify(ids(adminInst.view)));
+        ok('PUI8 · la institucional del administrador muestra todas las referencias de su organización',
+            ids(adminInst.view).includes('c-solo-med'), JSON.stringify(ids(adminInst.view)));
     }
 
     // ── §29 aislamiento entre capas contra el store real ────────────────────

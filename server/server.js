@@ -107,6 +107,9 @@ import {
     withoutEditorialLocators,
     // CHP-UI-PEDAGOGY-VISIBILITY-01 — decisión de rol compartida preflight ↔ my-catalog.
     createPrivilegedContentAccess,
+    // CHP-CAT-01 B01 — catálogo universal (habilitación general y obras del catálogo general).
+    isGeneralCatalogGrant,
+    isUniversalCatalogItem,
 } from './accessService.js';
 import {
     init as initMetrics,
@@ -691,6 +694,11 @@ function mediatorWithoutCommitment(scope) {
     if (!scope || scope.global || !pedagogyRolesOf(scope.user).includes('mediador')) return false;
     try { return !decisionGate().effective('C005', scope.callerId); } catch { return true; }
 }
+/** CHP-CAT-01 B01 — ids del catálogo general vigente (mismo criterio que el motor de acceso). */
+function universalCatalogIds() {
+    const list = readJSON(DB_FILE);
+    return Array.isArray(list) ? list.filter(isUniversalCatalogItem).map(item => String(item.id)) : [];
+}
 /**
  * V9 BIII F5-DP — lectura personal: la de una cuenta personal (compra B2C, sin institución) y la de las obras que un
  * lector de un colegio tiene SOLO por una compra propia. No es institucional: ni el rol administrador ni la autoridad
@@ -703,6 +711,8 @@ function personalReadingBoundary(users, userId) {
     const bought = new Set();
     for (const rule of readJSON(ACCESS_DB) || []) {
         if (rule?.scope === 'user' && String(rule.scopeId) === String(userId) && rule.b2c && Array.isArray(rule.titleIds)) rule.titleIds.forEach(id => bought.add(String(id)));
+        // CHP-CAT-01 B01: una suscripción concede el catálogo general, no solo su lista.
+        if (rule?.scope === 'user' && String(rule.scopeId) === String(userId) && isGeneralCatalogGrant(rule)) universalCatalogIds().forEach(id => bought.add(id));
     }
     if (bought.size === 0) return { account: false, personal: false, work: () => false };
     const institutional = groupsContentScope((readJSON(GROUPS_DB) || []).filter(g => g && unionGroupMemberIds(g).includes(userId)).map(g => g.id));
@@ -2638,7 +2648,10 @@ function visibleCatalogForUser(user, contentList) {
     const privileged = privilegedContentAccessFor(user);
     return contentList.filter(item =>
         (!privileged || privileged(item.id).allowed) &&
-        (titleIds.includes(item.id) ||
+        // CHP-CAT-01 B01: administración consulta todo el catálogo administrable
+        // con la misma decisión de rol del preflight (ADMIN_ROLE), sin lista estática.
+        ((privileged && privileged(item.id).via === 'ADMIN_ROLE') ||
+            titleIds.includes(item.id) ||
             (item.collectionId && collectionIds.includes(item.collectionId)) ||
             (privileged && isPedagogyRestrictedItem(item))) &&
         (seesPedagogy || !isPedagogyRestrictedItem(item))
@@ -7355,6 +7368,36 @@ function normalizeGroup(group) {
 // --- E6/E7: INICIALIZAR ACCESS SERVICE ---
 // Debe ir después de normalizeUser y normalizeGroup (dependencias del servicio).
 // Las variables son const en scope de módulo; las rutas las leen en tiempo de petición.
+// CHP-CAT-01 B01 — exclusiones expresas de Gestión de Colegios → Catálogo
+// (`school_configs.json` · `hiddenContentIds`, indexado por nombre). Ámbito:
+// estudiantes del colegio — administración y mediación no se restringen aquí
+// (su lectura la decide el rol). El colegio del usuario se resuelve con la
+// MISMA identidad que ya autoriza leer esa configuración
+// (ownSchoolConfigNames: colegio de su organizationId y su `colegio`). Un lector
+// sin colegio (cuenta B2C) no hereda exclusiones. Si la configuración no puede
+// leerse, rige lo de antes (sin exclusión en servidor) y se avisa.
+function institutionalExclusionsFor(user, readStore = readJSON) {
+    if (!user) return [];
+    const roles = pedagogyRolesOf(user);
+    if (roles.includes('administrador') || roles.includes('mediador')) return [];
+    let configs;
+    try { configs = readStore(SCHOOL_CONFIGS_DB); } catch (e) {
+        log(`[ACCESS] school_configs no legible, sin exclusiones institucionales: ${e.message}`, 'WARN');
+        return [];
+    }
+    if (!Array.isArray(configs) || configs.length === 0) return [];
+    let schools = [];
+    try { schools = readStore(SCHOOLS_DB); } catch { schools = []; }
+    const names = ownSchoolConfigNames({ orgId: user.organizationId || null, user }, schools);
+    if (names.size === 0) return [];
+    const out = new Set();
+    for (const c of configs) {
+        if (!c || !names.has(c.schoolName) || !Array.isArray(c.hiddenContentIds)) continue;
+        for (const id of c.hiddenContentIds) if (typeof id === 'string' && id) out.add(id);
+    }
+    return [...out];
+}
+
 const { resolveUserContentAccess, canUserAccessContent, getAccessibleContentIds } = createAccessService({
     readJSON,
     log,
@@ -7363,6 +7406,8 @@ const { resolveUserContentAccess, canUserAccessContent, getAccessibleContentIds 
     USERS_DB,
     GROUPS_DB,
     ACCESS_DB,
+    CONTENT_DB: DB_FILE,
+    resolveInstitutionalExclusions: institutionalExclusionsFor,
     fallbackMode: ACCESS_FALLBACK_MODE,
 });
 
@@ -12008,6 +12053,8 @@ function groupsContentScope(groupIds) {
             if (typeof rule.expiresAt === 'number' && Number.isFinite(rule.expiresAt) && now > rule.expiresAt) continue;
             if (Array.isArray(rule.titleIds)) rule.titleIds.forEach(id => titles.add(String(id)));
             if (Array.isArray(rule.collectionIds)) rule.collectionIds.forEach(id => collections.add(String(id)));
+            // CHP-CAT-01 B01: la asignación ordinaria del grupo es el catálogo general vigente.
+            if (isGeneralCatalogGrant(rule)) universalCatalogIds().forEach(id => titles.add(id));
         }
         const within = (start, end) => (!start || now >= new Date(start).getTime()) && (!end || now <= new Date(end).getTime());
         for (const g of readJSON(GROUPS_DB) || []) {

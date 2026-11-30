@@ -16,6 +16,8 @@
  *   vigente en `t`, así que reclasificar hoy no altera atribuciones pasadas.
  */
 
+import { isGeneralCatalogGrant, isUniversalCatalogItem } from '../accessService.js';
+
 export const COMMERCIAL_CLASSES = Object.freeze([
     'paid_b2c', 'paid_institutional', 'pilot', 'courtesy', 'promo_authorized', 'internal', 'template', 'unclassified',
 ]);
@@ -128,10 +130,15 @@ export function isEconomicallyExcludedUser(user, { internalUserIds = [] } = {}) 
     return internalUserIds.includes(user.id);
 }
 
-/** ¿Cubre la regla este contenido? Títulos explícitos o colección (parentId). */
+/**
+ * ¿Cubre la regla este contenido? Títulos explícitos, colección (parentId) o,
+ * para una habilitación general (CHP-CAT-01 B01), cualquier obra del catálogo
+ * general — el mismo criterio con que el motor de acceso la concede.
+ */
 export function ruleCoversContent(rule, content) {
     if (!rule || !content) return false;
     if (Array.isArray(rule.titleIds) && rule.titleIds.includes(content.id)) return true;
+    if (isGeneralCatalogGrant(rule) && isUniversalCatalogItem(content)) return true;
     return !!content.parentId && Array.isArray(rule.collectionIds) && rule.collectionIds.includes(content.parentId);
 }
 

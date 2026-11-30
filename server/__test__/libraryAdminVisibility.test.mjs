@@ -127,27 +127,29 @@ async function main() {
     api = spawnApi(PORT);
     await waitHealthy(BASE, api);
 
-    section('[B/D] administrador SIN regla: catálogo vacío, sin bypass por rol');
+    // CHP-CAT-01 B01 (Plan §3.4): Dirección consulta TODO el catálogo administrable sin
+    // depender de una lista estática. Sustituye el contrato «sin regla → 0» de esta suite.
+    section('[B/D] administrador SIN regla: catálogo administrable completo (CHP-CAT-01)');
     const adm0 = await catalog('adm');
-    ok('B · my-catalog del administrador → 200 con 0 títulos', adm0.status === 200 && adm0.ids.length === 0, JSON.stringify(adm0));
+    ok('B · my-catalog del administrador → 200 con todo el catálogo', adm0.status === 200 && JSON.stringify(adm0.ids) === '["c-1","c-2","c-3"]', JSON.stringify(adm0));
     ok('D · Cache-Control: no-store', adm0.cc === 'no-store', String(adm0.cc));
     const lec0 = await catalog('lec-a1');
     ok('   el lector ve su regla de grupo (c-1)', JSON.stringify(lec0.ids) === '["c-1"]', JSON.stringify(lec0.ids));
     ok('D · también no-store para el lector', lec0.cc === 'no-store', String(lec0.cc));
 
-    section('[A] regla explícita scope=user → exactamente esos títulos');
+    section('[A] una regla explícita scope=user no recorta el catálogo administrable');
     write(P.access, [READER_RULE, ADMIN_RULE]);
-    const adm1 = await until('adm', c => c.ids.length > 0);
-    ok('A · my-catalog del administrador = c-1, c-2', JSON.stringify(adm1.ids) === '["c-1","c-2"]', JSON.stringify(adm1));
-    ok('   c-3 (no concedido) no aparece: no es el catálogo completo', !adm1.ids.includes('c-3'));
+    await sleep(31000); // TTL de caché de access_db (30 s)
+    const adm1 = await catalog('adm');
+    ok('A · my-catalog del administrador sigue completo', JSON.stringify(adm1.ids) === '["c-1","c-2","c-3"]', JSON.stringify(adm1));
     const lec1 = await catalog('lec-a1');
     ok('   el lector NO hereda la regla del administrador', JSON.stringify(lec1.ids) === '["c-1"]', JSON.stringify(lec1.ids));
 
-    section('[C] retirada la regla → vuelve a 0');
+    section('[C] retirada la regla → el catálogo administrable no cambia');
     write(P.access, [READER_RULE]);
-    const adm2 = await until('adm', c => c.ids.length === 0);
-    ok(`C · my-catalog del administrador vuelve a 0 (${adm2.ms} ms, cota: TTL de caché de 30 s)`,
-        adm2.status === 200 && adm2.ids.length === 0 && !adm2.timeout, JSON.stringify(adm2));
+    await sleep(31000);
+    const adm2 = await catalog('adm');
+    ok('C · my-catalog del administrador sigue completo', adm2.status === 200 && JSON.stringify(adm2.ids) === '["c-1","c-2","c-3"]', JSON.stringify(adm2));
     const lec2 = await catalog('lec-a1');
     ok('   el lector sigue igual', JSON.stringify(lec2.ids) === '["c-1"]', JSON.stringify(lec2.ids));
 

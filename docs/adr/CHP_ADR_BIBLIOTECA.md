@@ -124,3 +124,10 @@ Regla congelada: **LIB-01 no escribe capa INSTITUTIONAL ni PERSONAL en producci�
 ## 8. Qué NO es esta decisión
 
 No es un CMS, no crea microservicios, ni event sourcing, ni segunda base de catálogo, ni sistema nuevo de permisos, ni duplica Book, ni implementa MOOK, ni resuelve escala futura sin evidencia.
+
+## Adenda CHP-CAT-01 B01 (2026-11-29) — catálogo universal
+
+El entitlement sigue siendo exclusivo del access engine; cambia lo que concede (`server/accessService.js`, `isGeneralCatalogGrant` / `isUniversalCatalogItem`):
+- una habilitación general (suscripción B2C vigente o asignación ordinaria V6) concede el catálogo general vigente, incluidas las obras incorporadas después;
+- las exclusiones de Gestión de Colegios → Catálogo (`school_configs.hiddenContentIds`) se restan en el motor, para los estudiantes de ese colegio;
+- el administrador recibe todo el catálogo administrable con la MISMA decisión `ADMIN_ROLE` del preflight (Plan CHP-CAT-01 §3.4). No es un bypass de Biblioteca: la decisión sigue viniendo del access engine. El mediador no cambia.
