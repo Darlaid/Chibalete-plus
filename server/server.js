@@ -1753,7 +1753,10 @@ app.get('/api/access/by-user/:userId', requireAuth, async (req, res) => {
         return res.status(403).json({ error: 'scope_access_denied', scope_type: 'user', scope_id: String(userId) });
     }
     const withoutPurchases = (file) => (file === ACCESS_DB ? (readJSON(file) || []).filter(r => !r?.b2c) : readJSON(file));
-    res.json(resolveUserContentAccess(userId, { readStore: withoutPurchases }));
+    // CHP-CAT-01 B04: la consulta operativa de mediación conserva su forma de V9 (sin las marcas internas que B01
+    // añadió a la resolución: `universal`, `excludedTitleIds`).
+    const { titleIds, collectionIds, appliedRules, hasBroadAccess } = resolveUserContentAccess(userId, { readStore: withoutPurchases });
+    res.json({ titleIds, collectionIds, appliedRules, hasBroadAccess });
 });
 
 // --- ROBUST UPLOAD HELPERS ---
