@@ -1305,7 +1305,10 @@ const UNCACHED_JSON_FILES = new Set([USERS_DB]);
 // V9 65E-B: también la telemetría heredada y el registro de interacciones de Leo. Los escribe la réplica que atiende
 // al lector y los leen las dos para el tablero, el informe y el resumen de Aula Viva: con el TTL a secas, la otra
 // réplica calculaba hasta 30 s con la copia anterior y fechaba el resultado (`computedAt`) como recién calculado.
-const STAT_VALIDATED_JSON_FILES = new Set([GROUPS_DB, ACCESS_DB, INTERVENTIONS_DB, ANALYTICS_DB, LEO_INTERACTIONS_DB]);
+// CHP-LIBRARY-CACHE-COHERENCE-01: también Biblioteca (referencias y colecciones). La escribe la réplica que atiende al
+// lector (`mutateLibrary`: lock entre procesos, relectura del disco, rename) y la leen las dos: con el TTL a secas, un
+// guardado o una retirada no existía hasta 30 s para la otra réplica (marcador y Mi biblioteca desfasados).
+const STAT_VALIDATED_JSON_FILES = new Set([GROUPS_DB, ACCESS_DB, INTERVENTIONS_DB, ANALYTICS_DB, LEO_INTERACTIONS_DB, LIBRARY_DB]);
 const _STAT_RACY_NS = 2_000_000_000n; // 2 s: por encima de la granularidad de cualquier sistema de archivos habitual
 const _fileSignature = (file) => {
     try {
