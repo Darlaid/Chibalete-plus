@@ -3,6 +3,9 @@ import { useNavigate, useLocation, Link } from 'react-router-dom';
 // CHP-MOOK-CONTEXTUAL-READING-RETURN-01
 import { readMookContext, withMookContext, mookReturnPath } from '../utils/mookReturn.mjs';
 import { hasEpubOriginal, epubReaderHref } from '../utils/epubReaderLink.mjs';
+// CHP-CAT-01 B03 — «Leer ahora» según los recursos reales; idioma real del texto principal.
+import { readNowMode } from '../utils/readNowMode.mjs';
+import { hasDeclaredForeignLanguage, languageName, primaryTextLanguage } from '../utils/contentLanguage.mjs';
 import { dataService } from '../services/dataService';
 import { useAuth } from '../context/AuthContext';
 import type { Content } from '../types';
@@ -346,6 +349,11 @@ const PaginaDetalleLibro: React.FC<{ content: Content }> = ({ content }) => {
                         </p>
                         
                         <div className="flex flex-wrap gap-2 mb-10">
+                            {hasDeclaredForeignLanguage(content) && (
+                                <span className="px-3 py-1 bg-indigo-500/20 text-indigo-200 rounded-full text-xs uppercase tracking-wide border border-indigo-400/30" title="Idioma declarado por la edición EPUB de la obra">
+                                    {`Idioma: ${languageName(primaryTextLanguage(content))}`}
+                                </span>
+                            )}
                             {content.etiquetas.map(tag => (
                                 <span key={tag} className="px-3 py-1 bg-white/10 text-gray-300 rounded-full text-xs uppercase tracking-wide backdrop-blur-sm border border-white/5">
                                     {tag}
@@ -367,12 +375,17 @@ const PaginaDetalleLibro: React.FC<{ content: Content }> = ({ content }) => {
                                     </button>
                                 ) : (
                                     <>
-                                        {/* Dynamic Primary Button logic: PDF > TXT > Fallback */}
-                                        {(content.url_recurso || content.texto_plano_url) ? (
-                                          <button 
+                                        {/* CHP-CAT-01 B03: «Leer ahora» abre una modalidad realmente disponible
+                                            (utils/readNowMode.mjs): Inmersivo si la narración es utilizable; si no,
+                                            PDF > EPUB original > Guiado. El acceso lo sigue decidiendo el servidor. */}
+                                        {readNowMode(content) !== 'none' ? (
+                                          <button
                                             onClick={() => {
-                                                if (content.texto_plano_url) goRead(`/leer/inmersivo/${content.id}`, 'leer-ahora');
-                                                else goRead(`/leer/pdf/${content.id}`, 'leer-ahora');
+                                                const mode = readNowMode(content);
+                                                if (mode === 'immersive') goRead(`/leer/inmersivo/${content.id}`, 'leer-ahora');
+                                                else if (mode === 'pdf') goRead(`/leer/pdf/${content.id}`, 'leer-ahora');
+                                                else if (mode === 'epub') window.location.assign(epubReaderHref(content.id));
+                                                else goRead(`/leer/texto/${content.id}`, 'leer-ahora');
                                             }}
                                             data-return-focus="leer-ahora"
                                             className="flex items-center px-8 py-4 bg-indigo-600 hover:bg-indigo-500 text-white rounded-full font-bold text-lg shadow-[0_0_30px_rgba(79,70,229,0.4)] hover:shadow-[0_0_40px_rgba(79,70,229,0.6)] hover:-translate-y-1 transition-all duration-300"
@@ -381,13 +394,19 @@ const PaginaDetalleLibro: React.FC<{ content: Content }> = ({ content }) => {
                                             {progress && progress.porcentaje > 0 ? "Reanudar Lectura" : "Leer Ahora"}
                                           </button>
                                         ) : (
-                                          <button 
+                                          <button
                                             disabled
+                                            aria-describedby="sin-archivo-legible"
                                             className="flex items-center px-8 py-4 bg-gray-600 text-gray-400 cursor-not-allowed rounded-full font-bold text-lg transition-all duration-300"
                                           >
-                                            <Eye size={24} className="mr-3 opacity-50" /> 
+                                            <Eye size={24} className="mr-3 opacity-50" />
                                             Sin archivo legible
                                           </button>
+                                        )}
+                                        {readNowMode(content) === 'none' && (
+                                          <p id="sin-archivo-legible" className="basis-full text-sm text-gray-400">
+                                            Esta obra todavía no tiene un archivo de lectura disponible. Vuelve a intentarlo más adelante.
+                                          </p>
                                         )}
                                     </>
                                 )}

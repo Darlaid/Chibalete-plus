@@ -13,6 +13,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { withEpubSource } from '../../utils/epubSourceUpload.mjs';
+// CHP-CAT-01 B03: «legible» y la modalidad de «Leer ahora» salen de readNowMode (recursos reales).
+import { readNowMode } from '../../utils/readNowMode.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -22,10 +24,9 @@ const ds = fs.readFileSync(path.join(ROOT, 'services', 'dataService.ts'), 'utf8'
 let pass = 0, fail = 0;
 const ok = (l, c, h = '') => c ? (console.log('  ✓', l), pass++) : (console.error('  ✗', l, h), fail++);
 
-// Predicado real de la ficha, extraído del fuente (sin duplicarlo).
-const cond = ficha.match(/\{\((content\.url_recurso \|\| content\.texto_plano_url)\) \? \(/)?.[1];
-ok('la ficha decide «legible» con url_recurso || texto_plano_url', !!cond);
-const readable = new Function('content', `return !!(${cond});`);
+// Predicado real de la ficha: el que usa el fuente (readNowMode), sin duplicarlo.
+ok('la ficha decide «legible» con readNowMode(content) !== \'none\'', /\{readNowMode\(content\) !== 'none' \? \(/.test(ficha));
+const readable = (content) => readNowMode(content) !== 'none';
 
 // Forma real del registro Alicia EPUB en producción (read-only, 2026-10-15).
 const aliciaServer = {
@@ -38,13 +39,16 @@ const aliciaPayload = withEpubSource({ id: aliciaServer.id, tipo: 'libro', url_r
 
 ok('1. sin url_recurso + texto_plano_url → legible', readable({ url_recurso: '', texto_plano_url: '/uploads/x/a.txt' }));
 ok('2. registro EPUB del servidor (canonical/book.txt) → legible (NO «Sin archivo legible»)', readable(aliciaServer));
-ok('2b. el payload EPUB cacheado antes → NO legible (reproduce el defecto)', !readable(aliciaPayload));
+// CHP-CAT-01 B03: con el EPUB original como modalidad, incluso el payload antiguo ya es legible.
+ok('2b. el payload EPUB cacheado antes → legible por el EPUB original (sin texto: no abre el Inmersivo)', readable(aliciaPayload) && readNowMode(aliciaPayload) === 'epub');
 ok('3. url_recurso presente (PDF) → legible, como antes', readable({ url_recurso: '/uploads/x/a.pdf' }));
 ok('4. ambos ausentes → «Sin archivo legible»', !readable({ url_recurso: '' }) && /Sin archivo legible/.test(ficha));
 ok('5. ttsStatus=error_proveedor + texto → sigue legible (TTS no condiciona)', readable({ ...aliciaServer, ttsStatus: 'error_proveedor' }) && !/ttsStatus/.test(ficha));
-ok('6. TXT existente → legible y CTA con texto abre el flujo textual de siempre',
-    readable({ texto_plano_url: '/uploads/c/t.txt' }) && /if \(content\.texto_plano_url\) goRead\(`\/leer\/inmersivo\/\$\{content\.id\}`, 'leer-ahora'\);\s*else goRead\(`\/leer\/pdf\/\$\{content\.id\}`, 'leer-ahora'\);/.test(ficha));
-ok('la ficha nunca abre epub_url como lector', !/epub_url/.test(ficha));
+ok('6. TXT con narración utilizable → CTA abre el Inmersivo de siempre',
+    readNowMode({ texto_plano_url: '/uploads/c/t.txt', ttsStatus: 'listo' }) === 'immersive' && /if \(mode === 'immersive'\) goRead\(`\/leer\/inmersivo\/\$\{content\.id\}`, 'leer-ahora'\);/.test(ficha));
+ok('6b. TXT sin narración utilizable → CTA abre el Guiado (el Inmersivo sigue ofrecido aparte)',
+    readNowMode({ texto_plano_url: '/uploads/c/t.txt', ttsStatus: 'error_proveedor' }) === 'text' && /else goRead\(`\/leer\/texto\/\$\{content\.id\}`, 'leer-ahora'\);/.test(ficha));
+ok('la ficha nunca abre epub_url como lector (solo el lector autorizado por contentId)', !/epub_url/.test(ficha) && /window\.location\.assign\(epubReaderHref\(content\.id\)\)/.test(ficha));
 
 // Guardado: la caché local refleja el registro del servidor, no el payload.
 const save = ds.slice(ds.indexOf('async saveContentToApi('), ds.indexOf('async deleteContent('));

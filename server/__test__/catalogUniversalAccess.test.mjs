@@ -15,6 +15,7 @@
  */
 import './helpers/testMode.mjs';
 import { spawn } from 'child_process';
+import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -104,7 +105,14 @@ write(P.schools, [{ id: 'org-alfa', name: 'Colegio Alfa' }, { id: 'org-beta', na
 write(P.access, RULES);
 write(P.content, CONTENT);
 write(path.join(P.data, 'school_configs.json'), [{ schoolName: 'Colegio Alfa', hiddenContentIds: ['c-excl'] }]);
-for (const [rel, body] of [[`${DRAC}/dracula.epub`, 'PK\u0003\u0004epub'], [`${DRAC}/canonical/book.txt`, 'DRACULA'], ['c-excl/e.txt', 'EXCL'], ['c-own/a.pdf', '%PDF-1.4']]) {
+// CHP-CAT-01 B03: book.json declara el idioma del EPUB (como el de Drácula en producción).
+const DRAC_BOOK = JSON.stringify({ schemaVersion: 1, contentId: DRAC, contentFingerprint: 'sha256:' + 'a'.repeat(64), language: 'en', chapters: [] });
+// Secciones como en producción: dos «Clásicos», una con obras y otra vacía.
+write(path.join(P.data, 'sections.json'), [
+    { id: 'section-1765750407823', titulo: 'Clásicos', isPublic: true, isHidden: false, order: 0 },
+    { id: 'section-1765750760881', titulo: 'Clásicos', isPublic: true, isHidden: false, order: 1 },
+]);
+for (const [rel, body] of [[`${DRAC}/dracula.epub`, 'PK\u0003\u0004epub'], [`${DRAC}/canonical/book.txt`, 'DRACULA'], [`${DRAC}/canonical/book.json`, DRAC_BOOK], ['c-excl/e.txt', 'EXCL'], ['c-own/a.pdf', '%PDF-1.4']]) {
     fs.mkdirSync(path.dirname(path.join(P.uploads, rel)), { recursive: true });
     fs.writeFileSync(path.join(P.uploads, rel), body);
 }
@@ -290,6 +298,42 @@ async function main() {
     ok('retirar desde la vista → 2xx', [200, 204].includes(await unsave('b2c-dig', ref.id)));
     ok('… y desaparece de Mi biblioteca', !(await personal('b2c-dig')).includes(DRAC));
     ok('las referencias de otros lectores siguen intactas', libDb().references.some(r => r.contextId === 'lec-beta' && r.bookId === 'c-excl'));
+
+    // CHP-CAT-01 B03 — idioma real y secciones.
+    section('[8] idioma del texto principal y secciones sin duplicados');
+    const listing = await (await fetch(`${BASE}/api/content`, { headers: H('b2c-dig') })).json();
+    const dr = listing.find(c => c.id === DRAC);
+    ok('/api/content expone el idioma del EPUB (book.json) → en', dr?.canonicalLanguage === 'en', JSON.stringify(dr?.canonicalLanguage));
+    ok('… sin persistirlo en content.json', !JSON.parse(fs.readFileSync(P.content, 'utf8')).some(c => 'canonicalLanguage' in c));
+    ok('obra sin texto canónico → sin dato de idioma (no se inventa)', !('canonicalLanguage' in (listing.find(c => c.id === 'c-own') || {})));
+    const alfaListing = await (await fetch(`${BASE}/api/content`, { headers: H('lec-alfa') })).json();
+    const exclForAlfa = alfaListing.find(c => c.id === 'c-excl');
+    ok('la obra excluida para el colegio llega sin localizadores a ese estudiante', !!exclForAlfa && !exclForAlfa.texto_plano_url, JSON.stringify(exclForAlfa));
+    const SECRET_PATH = '/app/secrets/admin_secret';
+    let staged = false;
+    if (process.platform !== 'win32') {
+        try { fs.mkdirSync(path.dirname(SECRET_PATH), { recursive: true }); fs.writeFileSync(SECRET_PATH, crypto.randomBytes(32).toString('hex')); fs.chmodSync(SECRET_PATH, 0o400); staged = true; } catch { staged = false; }
+    }
+    if (!staged) {
+        console.log(`  - SKIP escrituras de secciones: ${SECRET_PATH} no es escribible aquí (contenedor desechable con --tmpfs /app/secrets)`);
+    } else {
+        const A = { 'content-type': 'application/json', 'x-admin-secret': fs.readFileSync(SECRET_PATH, 'utf8') };
+        const secs = () => JSON.parse(fs.readFileSync(path.join(P.data, 'sections.json'), 'utf8'));
+        const post = async (titulo) => { const r = await fetch(`${BASE}/api/sections`, { method: 'POST', headers: A, body: JSON.stringify({ titulo, isPublic: true, isHidden: false }) }); return { status: r.status, body: await r.json().catch(() => null) }; };
+        const put = async (id, patch) => { const r = await fetch(`${BASE}/api/sections/${id}`, { method: 'PUT', headers: A, body: JSON.stringify(patch) }); return { status: r.status, body: await r.json().catch(() => null) }; };
+        const dup = await post('Clásicos');
+        ok('crear otra «Clásicos» → 409 con la sección existente', dup.status === 409 && dup.body?.code === 'section_title_exists' && dup.body?.existingId === 'section-1765750407823', JSON.stringify(dup));
+        ok('… también con otra grafía («  CLASICOS »)', (await post('  CLASICOS ')).status === 409);
+        const t = await post('Terror');
+        ok('un nombre nuevo se crea', t.status === 200 && t.body?.id);
+        ok('renombrar a un nombre existente → 409', (await put(t.body.id, { titulo: 'clásicos' })).status === 409);
+        ok('editar otros campos de una sección no choca consigo misma', (await put(t.body.id, { titulo: 'Terror', descripcion: 'x' })).status === 200);
+        const hide = await put('section-1765750760881', { isHidden: true });
+        ok('retirada no destructiva de la «Clásicos» vacía (isHidden)', hide.status === 200 && hide.body?.isHidden === true);
+        ok('… sigue en sections.json, y la «Clásicos» con obras intacta', secs().some(s => s.id === 'section-1765750760881') && secs().find(s => s.id === 'section-1765750407823')?.isHidden === false);
+        ok('… y ninguna obra cambió de sección', JSON.parse(fs.readFileSync(P.content, 'utf8')).every(c => !(c.sectionIds || []).includes('section-1765750760881')));
+        try { fs.chmodSync(SECRET_PATH, 0o600); fs.unlinkSync(SECRET_PATH); } catch { /* */ }
+    }
 }
 
 try { await main(); }

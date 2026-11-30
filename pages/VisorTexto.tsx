@@ -31,6 +31,8 @@ import { VisorTextoAccesibleOverlay } from '../components/accesible/VisorTextoAc
 import { useReadingRuntimeBridge } from '../hooks/useReadingRuntimeBridge';
 // G4-PILOT-UX-03B-FIX — un manifiesto con solo `_meta` no tiene audio reproducible.
 import { manifestAudioState, playableChunkCount } from '../utils/ttsManifest.mjs';
+// CHP-CAT-01 B03: el texto principal (`texto_plano_url`, «es» por historia) puede estar en otro idioma.
+import { primaryTextLanguage, languageName } from '../utils/contentLanguage.mjs';
 
 // Cache de TTS legacy eliminada — /api/tts usa Cache-Control: 1h desde el servidor.
 // El navegador evita re-generar el mismo texto sin necesidad de cache en memoria.
@@ -1154,9 +1156,10 @@ const VisorTexto: React.FC<{ content: Content }> = ({ content }) => {
                                 <button
                                     onClick={() => setLanguage('es')}
                                     disabled={!content.texto_plano_url}
+                                    title={`Texto principal (${languageName(primaryTextLanguage(content))})`}
                                     className={`flex-1 p-2 rounded text-xs font-bold border transition-colors ${language === 'es' ? 'bg-indigo-100 border-indigo-500 text-indigo-700' : 'border-gray-200 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700'}`}
                                 >
-                                    ES
+                                    {primaryTextLanguage(content).toUpperCase()}
                                 </button>
                                 <button
                                     onClick={() => setLanguage('en')}
@@ -1406,6 +1409,7 @@ const VisorTexto: React.FC<{ content: Content }> = ({ content }) => {
                             </button>
                           </div>
                         : <article
+                            lang={language === 'es' ? primaryTextLanguage(content) : language}
                             className={`prose max-w-none leading-relaxed whitespace-pre-wrap ${isDyslexicFont ? 'font-opendyslexic' : ''} ${isHighContrast ? '' : 'dark:prose-invert'}`}
                             style={{
                                 fontSize: `${fontSize}px`,

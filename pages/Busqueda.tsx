@@ -6,6 +6,8 @@ import type { Content } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { Search as SearchIcon } from 'lucide-react';
 import { groupSearchResults } from '../utils/libraryPublisherGroups.mjs';
+// CHP-CAT-01 B03: la búsqueda se limita al conjunto autorizado (mismo my-catalog que Biblioteca).
+import { filterByVisible } from '../utils/libraryCatalogSelection.mjs';
 
 // F1-C (CATÁLOGOS-02): agrupación por editorial REAL (publisherId), no por el
 // texto libre `editorial`. Los resultados y su visibilidad no cambian.
@@ -32,15 +34,22 @@ const Busqueda: React.FC = () => {
   const [hasSearched, setHasSearched] = useState(false);
   // F1-C: nombres públicos de editoriales (misma respuesta de my-catalog que Biblioteca).
   const [publishers, setPublishers] = useState<{ id: string; name: string }[]>([]);
+  // CHP-CAT-01 B03: conjunto autorizado por el servidor (incluye las exclusiones del colegio).
+  // `undefined` = cargando; `null` = no se pudo determinar (fail-closed: sin resultados).
+  const [authorized, setAuthorized] = useState<Content[] | null | undefined>(undefined);
   useEffect(() => {
-      if (user) dataService.getMyCatalog().then(() => setPublishers(dataService.getVisiblePublishers()));
+      if (user) dataService.getMyCatalog().then((visible) => {
+          setAuthorized(visible);
+          setPublishers(dataService.getVisiblePublishers());
+      });
   }, [user]);
+  const search = (q: string) => filterByVisible(dataService.buscarContenido(q, user?.roles ?? []), authorized ?? null) as Content[];
 
   // Debounce Logic
   useEffect(() => {
       const delayDebounceFn = setTimeout(() => {
-          if (query.length > 2 && user) {
-              setResults(dataService.buscarContenido(query, user.roles));
+          if (query.length > 2 && user && authorized !== undefined) {
+              setResults(search(query));
               setHasSearched(true);
           } else if (query.length === 0) {
               setResults([]);
@@ -49,7 +58,7 @@ const Busqueda: React.FC = () => {
       }, 300); // Wait 300ms after user stops typing
 
       return () => clearTimeout(delayDebounceFn);
-  }, [query, user]);
+  }, [query, user, authorized]);
 
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setQuery(e.target.value);
@@ -58,8 +67,8 @@ const Busqueda: React.FC = () => {
   const handleTrendClick = (trend: string) => {
     setQuery(trend);
     // Immediate search for clicks
-    if(user) {
-        setResults(dataService.buscarContenido(trend, user.roles));
+    if(user && authorized !== undefined) {
+        setResults(search(trend));
         setHasSearched(true);
     }
   }

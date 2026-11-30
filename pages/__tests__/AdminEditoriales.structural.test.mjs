@@ -65,8 +65,9 @@ ok('filtros clase/sello/estado de presentación sobre la misma lista', /readCata
 ok('«Editar» abre la ficha desde el catálogo filtrado', /onClick=\{\(\) => handleEditContent\(content\)\}/.test(form));
 ok('fichas nuevas sin el texto fijo editorial: \'Chibalete\'', !/editorial: 'Chibalete'/.test(form));
 ok('Búsqueda agrupa por editorial real, no por el texto libre', /groupSearchResults\(results, publishers\)/.test(search) && !/\.editorial ===/.test(search));
-ok('Búsqueda toma los nombres de my-catalog, no de endpoints administrativos', /dataService\.getMyCatalog\(\)\.then\(\(\) => setPublishers\(dataService\.getVisiblePublishers\(\)\)\)/.test(search) && !/getAdminPublishers|admin\/publishers/.test(search));
-ok('Búsqueda conserva su fuente de resultados', /dataService\.buscarContenido\(query, user\.roles\)/.test(search));
+// CHP-CAT-01 B03: la misma lectura de my-catalog da los nombres y el conjunto autorizado.
+ok('Búsqueda toma los nombres de my-catalog, no de endpoints administrativos', /dataService\.getMyCatalog\(\)\.then\(\(visible\) => \{[\s\S]*?setPublishers\(dataService\.getVisiblePublishers\(\)\);/.test(search) && !/getAdminPublishers|admin\/publishers/.test(search));
+ok('Búsqueda conserva su fuente de resultados, limitada al conjunto autorizado', /filterByVisible\(dataService\.buscarContenido\(q, user\?\.roles \?\? \[\]\), authorized \?\? null\)/.test(search));
 
 console.log('\n[5] EDITORIALES-CATALOGO-01: catálogo por sello en la ficha');
 const panel = read('components', 'admin', 'PublisherCatalogPanel.tsx');

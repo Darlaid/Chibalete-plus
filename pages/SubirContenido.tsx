@@ -10,6 +10,7 @@ import { Sparkles } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import ExperienceStudio from '../components/studio/ExperienceStudio';
 import LandingBannerManager from '../components/LandingBannerManager';
+import { findSectionTitleConflict, selectableSections } from '../utils/sectionTitle.mjs';
 import { isEpubFile, asEpubUploadFile, epubSourceBlockReason, withEpubSource, isMainResourceInputRequired, isEpubTextSource } from '../utils/epubSourceUpload.mjs';
 import { EPUB_BOOK_FLOWS, ILLUSTRATED_KEEPS_ORIGINAL_MESSAGE } from '../utils/epubAdmin.mjs';
 import EpubInspectorCard from '../components/admin/EpubInspectorCard';
@@ -592,6 +593,12 @@ const SubirContenido: React.FC = () => {
 
     const handleCreateSection = async () => {
         if (!newSectionData.titulo) return alert("El título es obligatorio");
+        // CHP-CAT-01 B03: no crear dos secciones con el mismo nombre (el servidor también lo rechaza con 409).
+        const existingSection = findSectionTitleConflict(availableSections, newSectionData.titulo);
+        if (existingSection) {
+            alert(`Ya existe la sección «${existingSection.titulo}». Selecciónala en la lista en lugar de crear otra.`);
+            return;
+        }
         try {
             const created = await dataService.saveSection({
                 id: '', // Empty ID tells dataService/Server to create new
@@ -940,7 +947,7 @@ const SubirContenido: React.FC = () => {
 
                 // FIX: Evitar que el frontend mande un tipo que no tiene visor real como ePub ciegamente
                 if (mainContent.resourceFile && mainContent.resourceFile.name.toLowerCase().endsWith('.epub')) {
-                    alert("Error: el EPUB no va como archivo principal. Súbelo en el campo «Texto Plano (Español) o EPUB».");
+                    alert("Error: el EPUB no va como archivo principal. Súbelo en el campo «Texto principal (.txt) o EPUB».");
                     setIsUploading(false);
                     return;
                 }
@@ -1662,7 +1669,7 @@ const SubirContenido: React.FC = () => {
                                 <div className="relative">
                                     <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-500">{getIcon(mainContent.tipo)}</div>
                                     <select id="sc-tipo" name="tipo" value={mainContent.tipo} onChange={handleMainChange} className="w-full pl-10 p-2.5 bg-gray-50 dark:bg-gray-700/50 border border-gray-300 dark:border-gray-600 rounded-lg">
-                                        <option value="libro">Libro (PDF)</option>
+                                        <option value="libro">Libro</option>
                                         <option value="libro_album">Libro Álbum (Interactivo)</option>
                                         <option value="articulo_pedagogico">Artículo Pedagógico</option>
                                         <option value="memoria_club">Memoria de Club de Lectura</option>
@@ -1814,7 +1821,7 @@ const SubirContenido: React.FC = () => {
                             <div className="mb-6">
                                 <label className="block text-sm font-medium mb-1">Secciones (Opcional)</label>
                                 <div className="flex flex-wrap gap-2 mb-2">
-                                    {availableSections.map(sec => (
+                                    {selectableSections(availableSections, mainContent.sectionIds).map(sec => (
                                         <button
                                             key={sec.id}
                                             type="button"
@@ -1873,9 +1880,13 @@ const SubirContenido: React.FC = () => {
                                 </div>
                                 {mainContent.tipo !== 'libro_album' && !mainContent.isCollection && (
                                     <div>
-                                        <label className="block text-sm font-bold mb-2">2. Archivo Principal {mainContent.tipo === 'video' ? '(O Enlace)' : '(PDF/Audio)'}</label>
+                                        <label className="block text-sm font-bold mb-2">2. Archivo Principal {mainContent.tipo === 'video' ? '(O Enlace)' : (mainContent.tipo === 'libro' ? '(PDF)' : '(PDF/Audio)')}</label>
                                         {!editingId && isEpubFile(mainContent.textoPlanoFile) && (
                                             <p className="-mt-1 mb-2 text-xs text-gray-500">Opcional cuando el contenido se crea desde EPUB</p>
+                                        )}
+                                        {/* CHP-CAT-01 B03: qué es obligatorio y qué es complementario en un libro. */}
+                                        {mainContent.tipo === 'libro' && !isEpubFile(mainContent.textoPlanoFile) && (
+                                            <p className="-mt-1 mb-2 text-xs text-gray-500">Un libro necesita un PDF <b>o</b> un EPUB (campo «Texto principal (.txt) o EPUB»). Con EPUB, el PDF es opcional.</p>
                                         )}
 
                                         {mainContent.tipo === 'video' && (
@@ -3121,9 +3132,9 @@ const SubirContenido: React.FC = () => {
                                 <div className="grid md:grid-cols-3 gap-4">
                                     {!illustratedFlow && (
                                     <div>
-                                        <label htmlFor="sc-texto-es" className="block text-xs font-medium mb-1">Texto Plano (Español) o EPUB</label>
+                                        <label htmlFor="sc-texto-es" className="block text-xs font-medium mb-1">Texto principal (.txt) o EPUB</label>
                                         <input id="sc-texto-es" type="file" accept=".txt,.md,.epub,application/epub+zip" onChange={(e) => handleMainFileChange(e, 'textoPlanoFile')} className="w-full text-xs text-gray-500" />
-                                        <p className="text-[10px] text-gray-500 mt-1">Requerido para voz y adaptación. Un EPUB solo sirve para crear un contenido nuevo.</p>
+                                        <p className="text-[10px] text-gray-500 mt-1">Requerido para voz y adaptación. Un EPUB puede ser la fuente principal del libro (no necesita PDF) y su idioma se toma de los metadatos del propio EPUB. Un EPUB solo sirve para crear un contenido nuevo.</p>
                                         {editingId && !mainContent.textoPlanoFile && isEpubTextSource(existingParents.find(p => p.id === editingId)) ? (
                                             <p className="mt-1 text-[10px] text-green-600">✓ EPUB fuente actual (por ahora no se puede reemplazar)</p>
                                         ) : editingId && !mainContent.textoPlanoFile && existingParents.find(p => p.id === editingId)?.texto_plano_url && (
@@ -3138,11 +3149,11 @@ const SubirContenido: React.FC = () => {
                                     </div>
                                     )}
                                     <div>
-                                        <label htmlFor="sc-texto-en" className="block text-xs font-medium mb-1">Texto Plano (Inglés)</label>
+                                        <label htmlFor="sc-texto-en" className="block text-xs font-medium mb-1">Versión en inglés (.txt, opcional)</label>
                                         <input id="sc-texto-en" type="file" accept=".txt" onChange={(e) => handleMainFileChange(e, 'textoInglesFile')} className="w-full text-xs text-gray-500" />
                                     </div>
                                     <div>
-                                        <label htmlFor="sc-texto-pt" className="block text-xs font-medium mb-1">Texto Plano (Portugués)</label>
+                                        <label htmlFor="sc-texto-pt" className="block text-xs font-medium mb-1">Versión en portugués (.txt, opcional)</label>
                                         <input id="sc-texto-pt" type="file" accept=".txt" onChange={(e) => handleMainFileChange(e, 'textoPortuguesFile')} className="w-full text-xs text-gray-500" />
                                     </div>
                                     <div className="md:col-span-3 mt-2">
@@ -3343,6 +3354,12 @@ const SubirContenido: React.FC = () => {
                                 />
                             </div>
                         </div>
+                    )}
+                    {/* CHP-CAT-01 B03: qué significa «Listo» en el catálogo universal. */}
+                    {uploadMode === 'new' && (mainContent.tipo === 'libro' || mainContent.tipo === 'libro_album') && (
+                        <p className="mb-3 text-xs text-gray-500 dark:text-gray-400">
+                            Al publicarla, la obra queda disponible en el catálogo general para todos los lectores habilitados, sin asignaciones manuales. Un colegio puede excluirla para sus estudiantes desde Gestión de Colegios › Catálogo.
+                        </p>
                     )}
                     <button
                         type="submit"

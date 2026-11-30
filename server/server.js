@@ -46,6 +46,8 @@ import { a2Gate, appendDecisions, dayOf as a2DayOf, decisionGate, individualDisc
 import { setPersonalReadingResolver } from './privacy/personalReading.mjs';
 import { acceptanceDocumentsStatus, adminActivationAllowed, isRepresentedMinorAccount, optionalProcessingFor, planActivationDecisions, policyOnFile, requiredDocumentIds, termsOnFile } from './privacy/acceptance.mjs';
 import { workBlock } from '../utils/workEligibility.mjs';
+// CHP-CAT-01 B03 — nombres de sección sin duplicados accidentales.
+import { findSectionTitleConflict } from '../utils/sectionTitle.mjs';
 import { isSyntheticUser } from './identity/organizationScope.mjs';
 // CHP-V6-READING-CANONICAL-PRODUCER-01 — la lectura persiste nombres del registry v2.
 import { recordCanonicalEvent } from './services/analyticsShadow.mjs';
@@ -3618,12 +3620,38 @@ async function catalogForViewer(items, viewer) {
     return out;
 }
 
+// CHP-CAT-01 B03 — idioma real del texto principal. El campo `texto_plano_url`
+// se llama «español» por historia, pero un EPUB canónico declara su idioma en
+// `book.json` (metadatos del propio EPUB). Se expone como `canonicalLanguage`
+// en la respuesta, derivado y sin persistir: no se escribe en content.json ni
+// se toca el artefacto. Memo por (id, huella canónica): una nueva versión del
+// texto vuelve a leerse.
+const LANGUAGE_TAG_RX = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/;
+const _canonicalLanguageMemo = new Map();
+function withCanonicalLanguage(item) {
+    if (!item || typeof item !== 'object' || typeof item.id !== 'string' || item.canonicalLanguage || !item.canonicalBookUrl) return item;
+    // Nunca rompe el listado: un id no apto para ruta o un artefacto ilegible = sin dato.
+    try {
+        if (!isSafeCanonicalContentId(item.id) || item.canonicalBookUrl !== canonicalBookUrlFor(item.id)) return item;
+        const key = `${item.id}|${item.canonicalFingerprint || ''}`;
+        let lang = _canonicalLanguageMemo.get(key);
+        if (lang === undefined) {
+            const book = readPersistedCanonicalBook(UPLOAD_DIR, item.id);
+            lang = typeof book?.language === 'string' && LANGUAGE_TAG_RX.test(book.language) ? book.language : null;
+            _canonicalLanguageMemo.set(key, lang);
+        }
+        return lang ? { ...item, canonicalLanguage: lang } : item;
+    } catch {
+        return item;
+    }
+}
+
 app.get('/api/content', libraryViewNoStore, async (req, res) => {
     try {
         const all = readJSON(DB_FILE);
         if (!Array.isArray(all)) return res.json(all);
         const viewer = await resolveViewerPrincipal(req);
-        const visible = viewerSeesPedagogy(viewer) ? all : all.filter(item => !isPedagogyRestrictedItem(item));
+        const visible = (viewerSeesPedagogy(viewer) ? all : all.filter(item => !isPedagogyRestrictedItem(item))).map(withCanonicalLanguage);
         return res.json(await catalogForViewer(visible, viewer));
     } catch (error) {
         res.status(500).json({ error: 'Failed to read database' });
@@ -10311,14 +10339,22 @@ app.get('/api/sections', (req, res) => {
     }
 });
 
+// CHP-CAT-01 B03: un nombre que ya usa otra sección (sin distinguir mayúsculas,
+// tildes ni espacios) se rechaza con 409 y el id existente, dentro del lock.
+const sectionTitleConflictBody = (existing) => ({ error: 'Ya existe una sección con ese nombre.', code: 'section_title_exists', existingId: existing.id });
+
 app.post('/api/sections', requireAuth, async (req, res) => {
     const newSection = req.body;
     if (!newSection.id) newSection.id = `section-${Date.now()}`;
 
-    await mutateSections((sections) => {
+    const existing = await mutateSections((sections) => {
+        const clash = findSectionTitleConflict(sections, newSection.titulo, newSection.id);
+        if (clash) return clash;
         sections.push(newSection);
         writeJSON(SECTIONS_DB, sections);
+        return null;
     });
+    if (existing) return res.status(409).json(sectionTitleConflictBody(existing));
     res.json(newSection);
 });
 
@@ -10326,14 +10362,20 @@ app.put('/api/sections/:id', requireAuth, async (req, res) => {
     const { id } = req.params;
     const updates = req.body;
     let updated = null;
+    let clash = null;
     const conflict = await mutateSections((sections) => {
         const index = sections.findIndex(s => s.id === id);
         if (index === -1) return { conflict: 'not_found' };
+        if (typeof updates?.titulo === 'string') {
+            clash = findSectionTitleConflict(sections, updates.titulo, id);
+            if (clash) return { conflict: 'title_exists' };
+        }
         sections[index] = { ...sections[index], ...updates };
         updated = sections[index];
         writeJSON(SECTIONS_DB, sections);
         return null;
     });
+    if (conflict?.conflict === 'title_exists') return res.status(409).json(sectionTitleConflictBody(clash));
     if (conflict) return res.status(404).json({ error: 'Section not found' });
     res.json(updated);
 });

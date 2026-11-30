@@ -184,3 +184,15 @@ export function gateProgressByVisible(progressItems, visible) {
     const allowed = new Set(visible.map(c => c && c.id).filter(Boolean));
     return progressItems.filter(i => i && i.content && allowed.has(i.content.id));
 }
+
+/**
+ * CHP-CAT-01 B03 — lo mismo para una lista de contenidos (Búsqueda, «Nuevos
+ * títulos», «Recomendados»): solo lo que el servidor autoriza (my-catalog, que
+ * ya resta las exclusiones del colegio). Fail-closed: sin conjunto autorizado
+ * (null: no se pudo determinar) no se muestra nada.
+ */
+export function filterByVisible(items, visible) {
+    if (!Array.isArray(items) || !Array.isArray(visible)) return [];
+    const allowed = new Set(visible.map(c => c && c.id).filter(Boolean));
+    return items.filter(c => c && allowed.has(c.id));
+}

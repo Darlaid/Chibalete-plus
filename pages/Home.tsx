@@ -10,6 +10,9 @@ import CommunityPostCard from '../components/CommunityPostCard';
 import type { Content, ProgresoLectura, User, CommunityPost, Assignment } from '../types';
 import { MessageSquare, Heart, PenTool, ClipboardList, CheckCircle, Camera, Video, X, Upload, Check, Mic, StopCircle, Play, Square, Lightbulb, Calendar as CalendarIcon, ChevronLeft, ChevronRight, CheckSquare, BookOpen, Users, Plus, Zap } from 'lucide-react';
 import { isMediator, isAdmin } from '../utils/permissions';
+// CHP-CAT-01 B03: «Estoy leyendo», «Nuevos títulos» y «Recomendados» solo muestran lo que el
+// servidor autoriza hoy (my-catalog, con las exclusiones del colegio). El progreso no se borra.
+import { gateProgressByVisible, filterByVisible } from '../utils/libraryCatalogSelection.mjs';
 import QuickClubModal from '../components/QuickClubModal';
 import { createAudioTaskRecorder } from '../utils/audioTaskRecorder.mjs';
 import type { AudioTaskRecorder } from '../utils/audioTaskRecorder.mjs';
@@ -106,11 +109,20 @@ const Home: React.FC = () => {
     const [isQuickClubModalOpen, setIsQuickClubModalOpen] = useState(false);
     const [selectedContent, setSelectedContent] = useState<Content | null>(null);
 
+    // Último conjunto autorizado por el servidor (null = no se pudo determinar → nada se muestra).
+    const authorizedRef = useRef<Content[] | null>(null);
+
     const fetchData = React.useCallback(() => {
         if (user && accessReady) {
-            setEnProgreso(dataService.getContenidosEnProgreso(user.id, user.roles).map(item => ({ content: item.content, progress: item.progress })));
-            setNuevos(dataService.getNuevosTitulos(user.roles).map(content => ({ content })));
-            setRecomendados(dataService.getRecomendadosComunidad(user.roles).map(content => ({ content })));
+            const userId = user.id;
+            const roles = user.roles;
+            dataService.getMyCatalog().then((visible) => {
+                authorizedRef.current = visible;
+                setEnProgreso(gateProgressByVisible(dataService.getContenidosEnProgreso(userId, roles), visible)
+                    .map((item: any) => ({ content: item.content, progress: item.progress })));
+                setNuevos(filterByVisible(dataService.getNuevosTitulos(roles), visible).map((content: any) => ({ content })));
+                setRecomendados(filterByVisible(dataService.getRecomendadosComunidad(roles), visible).map((content: any) => ({ content })));
+            });
 
             if (isMediator(user) || isAdmin(user)) {
                 setArticulosPedagogicos(dataService.getArticulosPedagogicos().map(content => ({ content })));
@@ -139,7 +151,8 @@ const Home: React.FC = () => {
         const roles = user.roles;
         const onSynced = (e: Event) => {
             if ((e as CustomEvent<{ userId?: string }>).detail?.userId !== userId) return;
-            setEnProgreso(dataService.getContenidosEnProgreso(userId, roles).map(item => ({ content: item.content, progress: item.progress })));
+            setEnProgreso(gateProgressByVisible(dataService.getContenidosEnProgreso(userId, roles), authorizedRef.current)
+                .map((item: any) => ({ content: item.content, progress: item.progress })));
         };
         window.addEventListener(PROGRESS_SYNCED_EVENT, onSynced);
         return () => window.removeEventListener(PROGRESS_SYNCED_EVENT, onSynced);
