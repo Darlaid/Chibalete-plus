@@ -247,6 +247,49 @@ async function main() {
     ok('los títulos de las reglas existentes no se modificaron', JSON.stringify(JSON.parse(accessBefore)) === JSON.stringify(rules2.slice(0, -1)));
     ok('la configuración de colegios no se modificó', fs.readFileSync(path.join(P.data, 'school_configs.json'), 'utf8') === schoolBefore);
     ok('nadie sin habilitación gana la obra nueva', (await catalog('lec-none')).ids.length === 0 && !(await access('lec-pilot', 'c-new')));
+
+    // CHP-CAT-01 B02 (02.02) — guardar desde el catálogo editorial = la MISMA capa PERSONAL.
+    section('[7] Mi biblioteca: guardar, retirar, aislamiento y exclusión posterior');
+    const J = { 'content-type': 'application/json' };
+    const save = async (uid, bookId) => {
+        const r = await fetch(`${BASE}/api/library/personal/references`, { method: 'POST', headers: { ...J, ...H(uid) }, body: JSON.stringify({ bookId }) });
+        return { status: r.status, body: await r.json().catch(() => null) };
+    };
+    const personal = async (uid) => {
+        const r = await fetch(`${BASE}/api/library/personal`, { headers: H(uid) });
+        const b = await r.json().catch(() => null);
+        const refs = [...(b?.unassigned || []), ...((b?.collections || []).flatMap(c => c.references || []))];
+        return refs.map(x => x.bookId || x.book?.id).filter(Boolean).sort();
+    };
+    const unsave = async (uid, refId) => (await fetch(`${BASE}/api/library/personal/references/${refId}`, { method: 'DELETE', headers: H(uid) })).status;
+    const libDb = () => JSON.parse(fs.readFileSync(path.join(P.data, 'library_db.json'), 'utf8'));
+
+    const s1 = await save('b2c-dig', DRAC);
+    ok('Digital guarda Drácula (obra externa, nunca listada) → 201', s1.status === 201, JSON.stringify(s1));
+    ok('… y aparece en su Mi biblioteca', (await personal('b2c-dig')).includes(DRAC));
+    const again = await save('b2c-dig', DRAC);
+    ok('guardar dos veces no duplica (una sola referencia)', again.status < 300 && libDb().references.filter(r => r.contextId === 'b2c-dig' && r.bookId === DRAC).length === 1, JSON.stringify(again));
+    ok('aislamiento: otro lector no ve esa referencia', !(await personal('b2c-mib')).includes(DRAC));
+    ok('guardar no concede acceso: sin habilitación → 403', (await save('lec-none', DRAC)).status === 403);
+    ok('estudiante no puede guardar una obra excluida por su colegio', (await save('lec-alfa', 'c-excl')).status === 403);
+
+    const sb = await save('lec-beta', 'c-excl');
+    ok('estudiante de Beta guarda c-excl (aún no excluida) → 201', sb.status === 201, JSON.stringify(sb));
+    write(path.join(P.data, 'school_configs.json'), [{ schoolName: 'Colegio Alfa', hiddenContentIds: ['c-excl'] }, { schoolName: 'Colegio Beta', hiddenContentIds: ['c-excl'] }]);
+    const t0 = Date.now(); let hidden = false;
+    while (Date.now() - t0 < 45000) { if (!(await personal('lec-beta')).includes('c-excl')) { hidden = true; break; } await sleep(1000); }
+    ok('exclusión posterior → la referencia deja de mostrarse', hidden);
+    ok('… sin borrar el marcador histórico', libDb().references.some(r => r.contextId === 'lec-beta' && r.bookId === 'c-excl'));
+    ok('… y la obra queda denegada', !(await access('lec-beta', 'c-excl')));
+    write(path.join(P.data, 'school_configs.json'), [{ schoolName: 'Colegio Alfa', hiddenContentIds: ['c-excl'] }]);
+    const t1 = Date.now(); let back = false;
+    while (Date.now() - t1 < 45000) { if ((await personal('lec-beta')).includes('c-excl')) { back = true; break; } await sleep(1000); }
+    ok('retirada la exclusión → el marcador reaparece intacto', back);
+
+    const ref = libDb().references.find(r => r.contextId === 'b2c-dig' && r.bookId === DRAC);
+    ok('retirar desde la vista → 2xx', [200, 204].includes(await unsave('b2c-dig', ref.id)));
+    ok('… y desaparece de Mi biblioteca', !(await personal('b2c-dig')).includes(DRAC));
+    ok('las referencias de otros lectores siguen intactas', libDb().references.some(r => r.contextId === 'lec-beta' && r.bookId === 'c-excl'));
 }
 
 try { await main(); }

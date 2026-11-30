@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { dataService, PROGRESS_SYNCED_EVENT } from '../services/dataService';
 import { useAuth } from '../context/AuthContext';
 import ContentCard from '../components/ContentCard';
@@ -28,7 +28,9 @@ import {
 // F1-C (CATÁLOGOS-02) — pestaña «Editoriales»: presentación sobre el conjunto
 // autorizado de «Libros» (sustituye a «Selección Chibalete»; los endpoints y
 // datos de la curaduría CHP-LIB-01 se conservan, sin vista de lectura).
-import { groupBooksByPublisher } from '../utils/libraryPublisherGroups.mjs';
+import { groupBooksByPublisher, publisherDirectory } from '../utils/libraryPublisherGroups.mjs';
+// CHP-CAT-01 B02 — directorio y catálogo individual de «Editoriales» (presentación).
+import { PublisherDirectory, PublisherCatalog, type BookTypeFilter } from '../components/library/EditorialCatalog';
 
 // CHP-V6-LIBRARY-INSTITUTIONAL-01 / 11B-3 §8 — acción discreta sobre la tarjeta
 // de la pestaña Libros. `savedMap` es estado DERIVADO de la última respuesta de
@@ -88,7 +90,19 @@ const ITEMS_PER_PAGE = 20;
 
 const Biblioteca: React.FC = () => {
     const { user, accessReady } = useAuth();
-    const [activeTab, setActiveTab] = useState('biblioteca');
+    // CHP-CAT-01 B02: la editorial abierta vive en la URL (`?editorial=<publisherId>`), así
+    // «atrás» y volver desde una ficha devuelven al mismo catálogo. Es solo navegación.
+    const [searchParams, setSearchParams] = useSearchParams();
+    const selectedPublisherId = searchParams.get('editorial');
+    const [activeTab, setActiveTab] = useState(() => (selectedPublisherId ? 'editorial' : 'biblioteca'));
+    const [publisherQuery, setPublisherQuery] = useState('');
+    const [publisherTipo, setPublisherTipo] = useState<BookTypeFilter>('todos');
+    const openPublisher = (publisherId: string) => {
+        setPublisherQuery('');
+        setPublisherTipo('todos');
+        setSearchParams({ editorial: publisherId });
+    };
+    const closePublisher = () => setSearchParams({});
     const [enProgreso, setEnProgreso] = useState<{ content: Content, progress: ProgresoLectura }[]>([]);
     // Último catálogo autorizado por el servidor (para recalcular «en progreso» cuando llega el progreso).
     const authorizedCatalogRef = useRef<Content[] | null>(null);
@@ -230,6 +244,7 @@ const Biblioteca: React.FC = () => {
     const handleTabChange = (tab: string) => {
         setActiveTab(tab);
         setCurrentPage(1);
+        if (selectedPublisherId) setSearchParams({}, { replace: true });
         // El aviso pertenece a la acción que lo provocó, no a la pestaña
         // siguiente: cambiar de pestaña no debe arrastrar un error ajeno.
         setLibraryNotice(null);
@@ -409,24 +424,28 @@ const Biblioteca: React.FC = () => {
                     </div>
                 );
             }
+            // CHP-CAT-01 B02: nivel 1 = directorio; nivel 2 = catálogo de UNA editorial
+            // (por `publisherId`). Los recuentos y la búsqueda salen de estos mismos bloques.
+            const current = selectedPublisherId ? blocks.find(b => b.publisherId === selectedPublisherId) : undefined;
+            if (!current) {
+                return (
+                    <PublisherDirectory
+                        entries={publisherDirectory(blocks)}
+                        onOpen={openPublisher}
+                        notice={selectedPublisherId ? 'Esa editorial no tiene obras disponibles para tu cuenta.' : null}
+                    />
+                );
+            }
             return (
-                <div className="animate-in fade-in duration-500 space-y-12 mt-8">
-                    {blocks.map(block => (
-                        <section key={block.publisherId} aria-labelledby={`editorial-${block.publisherId}`}>
-                            <h3 id={`editorial-${block.publisherId}`} className="text-2xl font-bold text-gray-800 dark:text-gray-200">{block.name}</h3>
-                            {block.groups.map(group => (
-                                <div key={group.imprint ?? '__general__'} className="mt-6">
-                                    {(group.imprint !== null || block.groups.length > 1) && (
-                                        <h4 className="text-lg font-semibold text-gray-700 dark:text-gray-300 mb-4">{group.imprint ?? 'General'}</h4>
-                                    )}
-                                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-6">
-                                        {group.books.map(content => renderSavable(content as Content))}
-                                    </div>
-                                </div>
-                            ))}
-                        </section>
-                    ))}
-                </div>
+                <PublisherCatalog
+                    block={current as any}
+                    query={publisherQuery}
+                    onQuery={setPublisherQuery}
+                    tipo={publisherTipo}
+                    onTipo={setPublisherTipo}
+                    onBack={closePublisher}
+                    renderBook={(book) => renderSavable(book)}
+                />
             );
         }
 

@@ -86,3 +86,44 @@ export function groupSearchResults(results, publishers) {
     if (media.length) groups.push({ key: 'media', title: 'Videos y podcasts', items: media });
     return groups;
 }
+
+// ────────────────────────────────────────────────────────────────────────────
+// CHP-CAT-01 B02 — directorio y catálogo individual de la pestaña «Editoriales».
+// Presentación pura sobre los bloques de `groupBooksByPublisher` (ya limitados
+// al conjunto autorizado y a las exclusiones): no consulta nada ni decide acceso.
+// ────────────────────────────────────────────────────────────────────────────
+
+/** Iniciales para la identidad neutra de una editorial sin logo (no se inventa imagen). */
+export function publisherInitials(name) {
+    const words = String(name || '').trim().split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
+    const pick = words.filter((w) => w.length > 3 || /^\p{Lu}/u.test(w)).slice(0, 2);
+    const chosen = (pick.length ? pick : words).slice(0, 2);
+    return chosen.map((w) => w.match(/[\p{L}\p{N}]/u)[0].toUpperCase()).join('') || '·';
+}
+
+/** Tarjetas del directorio: una por editorial con obras visibles, con su recuento. */
+export function publisherDirectory(blocks) {
+    return (Array.isArray(blocks) ? blocks : []).map((b) => ({
+        publisherId: b.publisherId,
+        name: b.name,
+        count: b.groups.reduce((n, g) => n + g.books.length, 0),
+        albumCount: b.groups.reduce((n, g) => n + g.books.filter((x) => x.tipo === 'libro_album').length, 0),
+    })).filter((e) => e.count > 0);
+}
+
+const fold = (s) => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+/**
+ * Libros del catálogo de UNA editorial filtrados por tipo (`todos` | `libro` | `libro_album`)
+ * y por texto (título, autor, etiquetas, sello; sin distinguir mayúsculas ni tildes).
+ */
+export function filterPublisherBooks(books, { query = '', tipo = 'todos' } = {}) {
+    const q = fold(query).trim();
+    return (Array.isArray(books) ? books : []).filter((b) => {
+        if (!b) return false;
+        if (tipo !== 'todos' && b.tipo !== tipo) return false;
+        if (!q) return true;
+        const haystack = [b.titulo, b.autor, b.imprint, ...(Array.isArray(b.etiquetas) ? b.etiquetas : [])].map(fold).join(' ');
+        return haystack.includes(q);
+    });
+}

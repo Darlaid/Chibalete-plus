@@ -7,7 +7,7 @@
  *
  *   node utils/__tests__/libraryPublisherGroups.test.mjs
  */
-import { groupBooksByPublisher, groupSearchResults } from '../libraryPublisherGroups.mjs';
+import { groupBooksByPublisher, groupSearchResults, publisherDirectory, filterPublisherBooks, publisherInitials } from '../libraryPublisherGroups.mjs';
 import { parseMyCatalogPublishers, parseMyCatalogResponse, hydrateVisibleContent } from '../libraryCatalogSelection.mjs';
 import { readCatalogFilters, filterCatalog, catalogFacets, NO_PUBLISHER, NO_IMPRINT } from '../adminCatalogFilters.mjs';
 import { imprintFormBlock } from '../publisherRequirement.mjs';
@@ -86,6 +86,33 @@ ok('sello ajeno → bloqueo', typeof blk({ imprint: 'B Uno' }) === 'string');
 ok('sello guardado retirado de la lista, misma editorial → se conserva', blk({ imprint: 'Viejo', originalImprint: 'Viejo' }) === null);
 ok('…y al cambiar de editorial → bloqueo que lo explica', /no pertenece a la nueva editorial/.test(blk({ imprint: 'Viejo', originalImprint: 'Viejo', originalPublisherId: 'pz' }) || ''));
 ok('sello sin editorial → bloqueo', typeof blk({ imprint: 'A Uno', publisherId: '' }) === 'string');
+
+console.log('\n[CHP-CAT-01 B02] directorio y catálogo individual');
+{
+    const dir = publisherDirectory(groupBooksByPublisher(VISIBLE, PUBS));
+    ok('una tarjeta por editorial con obras, en orden de nombre', JSON.stringify(dir.map((d) => d.publisherId)) === JSON.stringify([CH, EXT]));
+    ok('recuento = libros y álbumes visibles de esa editorial (sin guías ni vídeos, sin duplicados)', dir[0].count === 4 && dir[0].albumCount === 1 && dir[1].count === 2, JSON.stringify(dir));
+    ok('editorial inactiva o desconocida → sin tarjeta', !dir.some((d) => d.publisherId === INA));
+    ok('editorial sin obras visibles → sin tarjeta', publisherDirectory([{ publisherId: 'x', name: 'X', groups: [{ imprint: null, books: [] }] }]).length === 0);
+    ok('una sola obra → recuento 1', publisherDirectory(groupBooksByPublisher([book('s1', 'libro', EXT)], PUBS))[0].count === 1);
+    ok('sin bloques → directorio vacío', publisherDirectory([]).length === 0 && publisherDirectory(null).length === 0);
+    const books = [
+        { id: 'd', tipo: 'libro', titulo: 'Drácula', autor: 'Bram Stoker', etiquetas: ['Terror', 'Clásicos'] },
+        { id: 'a', tipo: 'libro_album', titulo: 'Millones de gatos', autor: 'Wanda Gág', etiquetas: [] },
+        { id: 'o', tipo: 'libro', titulo: 'Odisea', autor: 'Homero', imprint: 'Estado Sólido' },
+    ];
+    const ids = (l) => l.map((b) => b.id).join(',');
+    ok('Todos → todas', ids(filterPublisherBooks(books)) === 'd,a,o');
+    ok('Libros → solo libro', ids(filterPublisherBooks(books, { tipo: 'libro' })) === 'd,o');
+    ok('Libros Álbum → solo libro_album', ids(filterPublisherBooks(books, { tipo: 'libro_album' })) === 'a');
+    ok('búsqueda por título sin tildes ni mayúsculas', ids(filterPublisherBooks(books, { query: 'DRACULA' })) === 'd');
+    ok('búsqueda por autor', ids(filterPublisherBooks(books, { query: 'stoker' })) === 'd');
+    ok('búsqueda por etiqueta', ids(filterPublisherBooks(books, { query: 'clásicos' })) === 'd');
+    ok('búsqueda por sello', ids(filterPublisherBooks(books, { query: 'solido' })) === 'o');
+    ok('búsqueda y tipo combinados', ids(filterPublisherBooks(books, { query: 'gatos', tipo: 'libro' })) === '');
+    ok('la búsqueda solo opera sobre los libros recibidos (no amplía el conjunto)', filterPublisherBooks([], { query: 'drácula' }).length === 0);
+    ok('iniciales neutras', publisherInitials('Project Gutenberg') === 'PG' && publisherInitials('Chibalete Editores') === 'CE' && publisherInitials('') === '·');
+}
 
 console.log(`\nlibraryPublisherGroups — ${pass} ✓, ${fail} ✗`);
 process.exit(fail === 0 ? 0 : 1);
