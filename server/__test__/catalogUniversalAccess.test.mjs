@@ -345,6 +345,10 @@ async function main() {
         const gSoon = await mkGroup('1D', { availableContentIds: 'all', accessStartsAt: new Date(FUTURE).toISOString() });
         const gNone = await mkGroup('1E', { availableContentIds: [] });
         ok('alta de grupos → 200', [gAll, gInh, gOld, gSoon, gNone].every(g => g.status === 200 && g.body?.id));
+        const rulesNow = () => JSON.parse(fs.readFileSync(P.access, 'utf8'));
+        const enableRule = (gid) => rulesNow().filter(r => r.id === `access-group-all-${gid}`);
+        ok('«Acceso total» queda como regla de grupo sin títulos en el Scope Engine', enableRule(gAll.body.id).length === 1 && enableRule(gAll.body.id)[0].scope === 'group' && enableRule(gAll.body.id)[0].titleIds.length === 0, JSON.stringify(enableRule(gAll.body.id)));
+        ok('… y los grupos sin esa elección no generan regla', [gInh, gNone].every(g => enableRule(g.body.id).length === 0));
         const mkReader = async (n, gid, colegio = 'Colegio Gamma') => {
             const r = await api('POST', '/api/users', { email: `${n}@gamma.test`, nombre_completo: n, password: `Clave-${crypto.randomBytes(9).toString('hex')}`, roles: ['lector'], colegio, groupIds: [gid] });
             invitedOnCreate.push(r.body?.accountStatus === 'invited' || r.body?.activationRequired === true);
@@ -375,6 +379,22 @@ async function main() {
         ok('obra incorporada después del alta → entra sola', has(later, 'c-later') && await access(rAll, 'c-later'), `${later.ms} ms`);
         ok('… sin crear ni tocar reglas de acceso', fs.readFileSync(P.access, 'utf8') === accessRulesUnchanged);
         ok('… y sigue fuera para los grupos sin habilitación', !has(await catalog(rInh), 'c-later'));
+        // Edición por Gestión › grupo: guardar de nuevo no duplica; dejar «Acceso total» retira la habilitación.
+        // (Un PUT combina con lo guardado: omitir el campo conserva la elección previa, como siempre.)
+        const cur = (gid) => JSON.parse(fs.readFileSync(P.groups, 'utf8')).find(g => g.id === gid);
+        await api('PUT', `/api/groups/${gAll.body.id}`, { ...cur(gAll.body.id), availableContentIds: 'all' });
+        ok('guardar de nuevo el grupo no duplica su regla', enableRule(gAll.body.id).length === 1);
+        await api('PUT', `/api/groups/${gInh.body.id}`, { ...cur(gInh.body.id), availableContentIds: 'all' });
+        await sleep(1500);
+        ok('pasar un grupo existente a «Acceso total» → su lector recibe el catálogo general', has(await catalog(rInh), DRAC) && enableRule(gInh.body.id).length === 1);
+        const inhBack = { ...cur(gInh.body.id), availableContentIds: [] };
+        await api('PUT', `/api/groups/${gInh.body.id}`, inhBack); // otra elección (aquí «Bloqueado»)
+        await sleep(1500);
+        ok('dejar «Acceso total» retira solo esa regla y el acceso', enableRule(gInh.body.id).length === 0 && (await catalog(rInh)).ids.length === 0 && enableRule(gAll.body.id).length === 1);
+        // Datos heredados: un grupo con 'all' sin regla (fixture directo) sigue sin conceder en modo restringido.
+        const gs = JSON.parse(fs.readFileSync(P.groups, 'utf8')); gs.push(G('g-legacy-all', ['lec-none'], { availableContentIds: 'all' })); write(P.groups, gs);
+        await sleep(1500);
+        ok('grupo heredado con «all» y sin regla → sin acceso (modo restringido, como siempre)', (await catalog('lec-none')).ids.length === 0 && !(await access('lec-none', DRAC)));
         // Club por el modal de clubes: grupo «all» + regla de grupo sin títulos (forma de ClubFormModal).
         const gClub = await api('POST', '/api/groups', { name: 'Club Poe', school: 'Colegio Gamma', type: 'club', mediatorIds: [], availableContentIds: 'all' });
         await api('POST', '/api/access', { scope: 'group', scopeId: gClub.body.id, titleIds: [], collectionIds: [], expiresAt: null });

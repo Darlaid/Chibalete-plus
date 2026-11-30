@@ -549,12 +549,25 @@ export function isGeneralCatalogGrant(rule) {
  * (Gestión › grupo, clubes): `availableContentIds === 'all'`, dentro de la
  * vigencia del grupo (misma regla que `isEntityActive`). Un grupo sin esa
  * elección (heredado, bloqueado, personalizado) no concede el catálogo general.
+ * La autoridad sigue siendo el Scope Engine: la elección solo concede a través
+ * de una regla de grupo SIN títulos ni colecciones (la que registra el servidor
+ * al guardar el grupo, `access-group-all-<id>`, o la del modal de clubes). Sin
+ * regla, el grupo no concede nada en modo restringido, como siempre.
  */
+export const GROUP_CATALOG_ENABLEMENT_RULE_PREFIX = 'access-group-all-';
+
 export function isGroupGeneralCatalogEnablement(group, now = Date.now()) {
     if (!group || typeof group !== 'object' || group.availableContentIds !== 'all') return false;
     if (group.accessStartsAt && now < new Date(group.accessStartsAt).getTime()) return false;
     if (group.accessEndsAt && now > new Date(group.accessEndsAt).getTime()) return false;
     return true;
+}
+
+export function isGroupCatalogEnablementRule(rule, group, now = Date.now()) {
+    return !!rule && rule.scope === 'group' && !rule.b2c && !!group && group.id === rule.scopeId &&
+        !(Array.isArray(rule.titleIds) && rule.titleIds.length) &&
+        !(Array.isArray(rule.collectionIds) && rule.collectionIds.length) &&
+        isGroupGeneralCatalogEnablement(group, now);
 }
 
 /** ¿Pertenece esta obra al catálogo general? */
@@ -646,18 +659,16 @@ export function createAccessService({ readJSON, log: logFn, normalizeUser, norma
             if (applies) {
                 appliedRules.push(rule.id);
                 if (isGeneralCatalogGrant(rule)) universal = true;
+                // CHP-CAT-01 B04: regla de grupo sin títulos de un grupo en «Acceso total» vigente (alta ordinaria).
+                else if (rule.scope === 'group' && isGroupCatalogEnablementRule(rule, userGroups.find(g => g.id === rule.scopeId), now)) {
+                    universal = true;
+                    log(`[ACCESS] General catalog via group enablement: ${rule.scopeId}`, 'ACCESS');
+                }
                 if (rule.titleIds)      rule.titleIds.forEach(id => effectiveTitleIds.add(id));
                 if (rule.collectionIds) rule.collectionIds.forEach(id => effectiveCollectionIds.add(id));
                 log(`[ACCESS] Rule applied: ${rule.id} via ${via} (+${rule.titleIds?.length || 0} titles, +${rule.collectionIds?.length || 0} collections)`, 'ACCESS');
             }
         });
-
-        // CHP-CAT-01 B04: «Acceso total» vigente en un grupo del lector (alta ordinaria).
-        const enablingGroupIds = userGroups.filter(g => isGroupGeneralCatalogEnablement(g, now)).map(g => g.id);
-        if (enablingGroupIds.length) {
-            universal = true;
-            log(`[ACCESS] General catalog via group enablement: ${enablingGroupIds.join(',')}`, 'ACCESS');
-        }
 
         // CHP-CAT-01 B01: una habilitación general concede el catálogo general
         // vigente (incluye lo incorporado después de crear la regla).
@@ -704,7 +715,7 @@ export function createAccessService({ readJSON, log: logFn, normalizeUser, norma
             : resolveScope();
 
         // Sin reglas activas: comportamiento según fallbackMode
-        if (scopeData.appliedRules.length === 0 && !scopeData.universal) {
+        if (scopeData.appliedRules.length === 0) {
             if (fallbackMode === 'restricted') {
                 log(`[ACCESS] user ${userId} → content ${contentId} → DENIED via SCOPE_NO_RULES (restricted mode)`, 'ACCESS');
                 return { allowed: false, legacyFallback: false, via: 'SCOPE_NO_RULES', reason: 'Sin reglas activas y modo restringido activo.' };

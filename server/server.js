@@ -112,6 +112,8 @@ import {
     // CHP-CAT-01 B01 — catálogo universal (habilitación general y obras del catálogo general).
     isGeneralCatalogGrant,
     isUniversalCatalogItem,
+    // CHP-CAT-01 B04 — «Acceso total» de un grupo se registra como su regla de grupo.
+    GROUP_CATALOG_ENABLEMENT_RULE_PREFIX,
 } from './accessService.js';
 import {
     init as initMetrics,
@@ -1580,6 +1582,28 @@ async function mutateAccessRules(fn) {
         const data = readCanonicalStoreForMutation(ACCESS_DB);
         return fn(Array.isArray(data) ? data : []);
     }, 'accessLock');
+}
+// CHP-CAT-01 B04 — «Acceso total» (`availableContentIds: 'all'`) elegido al guardar un grupo queda como su regla de
+// grupo en el Scope Engine (sin títulos: el motor la lee como el catálogo general mientras el grupo siga en «Acceso
+// total» y vigente). Id determinista: guardar de nuevo no duplica; dejar «Acceso total» retira solo esta regla. No
+// toca ninguna otra regla (V6, B2C, pilotos, la del modal de clubes).
+async function syncGroupCatalogEnablementRule(group, { allowCreate = true } = {}) {
+    if (!group?.id) return;
+    const ruleId = `${GROUP_CATALOG_ENABLEMENT_RULE_PREFIX}${group.id}`;
+    const wanted = group.availableContentIds === 'all';
+    let changed = null;
+    await mutateAccessRules((rules) => {
+        const idx = rules.findIndex(r => r?.id === ruleId);
+        if (wanted && allowCreate && idx === -1) {
+            rules.push({ id: ruleId, scope: 'group', scopeId: group.id, titleIds: [], collectionIds: [], expiresAt: null });
+            changed = 'created';
+        } else if (!wanted && idx > -1) {
+            rules.splice(idx, 1);
+            changed = 'removed';
+        }
+        if (changed) writeJSON(ACCESS_DB, rules);
+    });
+    if (changed) log(`Access Rule ${changed}: ${ruleId} (scope=group, catálogo general por «Acceso total»)`, 'ACCESS_ENGINE');
 }
 // V8.1-CLOSE-09B — control de escrituras de Leo: solo para una cuenta que sigue en el padrón (la
 // supresión exige la baja antes; una petición en curso no reintroduce a la persona). Lectura del
@@ -7520,6 +7544,7 @@ app.post('/api/groups', requireAdminAccess, async (req, res) => {
     });
     if (conflict) return res.status(409).json({ error: 'El ID del grupo ya existe' });
     log(`Group created: ${newGroup.id} (type=${newGroup.type})`, 'ACCESS');
+    await syncGroupCatalogEnablementRule(newGroup);
     // V9 BIII F5-D: el alta de un grupo y sus mediadores iniciales queda en la auditoría.
     writeAuditLog({ action: 'group.create', targetUserId: null, actor: adminActorOf(req),
         details: { groupId: newGroup.id, mediators: Array.isArray(newGroup.mediatorIds) ? newGroup.mediatorIds : [] },
@@ -7625,6 +7650,8 @@ app.put('/api/groups/:id', requireAdminAccess, async (req, res) => {
     }
 
     log(`Group updated: ${id} (type=${merged.type}) members delta added=${memberDelta.added.length} removed=${memberDelta.removed.length}`, 'ACCESS');
+    // CHP-CAT-01 B04: la regla se crea solo cuando la edición elige «Acceso total»; dejarlo la retira siempre.
+    await syncGroupCatalogEnablementRule(merged, { allowCreate: !!updates && Object.prototype.hasOwnProperty.call(updates, 'availableContentIds') });
     res.json(merged);
 
     const fallbackOverrideApplied = !!(fallbackRisk?.atRisk && overrideFallbackExtinction && memberDelta.added.length > 0);
