@@ -573,11 +573,13 @@ async function main() {
         ok('personal declara no-store', /no-store/.test(ccPe || ''), String(ccPe));
 
         // 11D dejó fuera my-catalog; CHP-V6-LIBRARY-VISIBILITY-01 §8 lo incorpora
-        // (es la autoridad de la pestaña Libros). /api/content general sigue igual.
+        // (es la autoridad de la pestaña Libros). CHP-CONTENT-PROTECTION CP-3
+        // (a363f7b) hizo de /api/content una respuesta por lector (sin
+        // localizadores para lo no autorizado): desde entonces también es no-store.
         const ccCat = (await GET('lec-a', '/api/content/my-catalog')).headers.get('cache-control');
         ok('my-catalog declara no-store (LIBRARY-VISIBILITY-01)', /no-store/.test(ccCat || ''), String(ccCat));
         const ccAll = (await GET('lec-a', '/api/content')).headers.get('cache-control');
-        ok('/api/content general NO cambia su política', !/no-store/.test(ccAll || ''), String(ccAll));
+        ok('/api/content (respuesta por lector desde CP-3) declara no-store', /no-store/.test(ccAll || ''), String(ccAll));
 
         // El cuerpo no cambió: sigue siendo la misma vista de siempre.
         const view = await json(await GET('lec-a', '/api/library/personal'));

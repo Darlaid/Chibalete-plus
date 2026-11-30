@@ -332,6 +332,62 @@ async function main() {
         ok('retirada no destructiva de la «Clásicos» vacía (isHidden)', hide.status === 200 && hide.body?.isHidden === true);
         ok('… sigue en sections.json, y la «Clásicos» con obras intacta', secs().some(s => s.id === 'section-1765750760881') && secs().find(s => s.id === 'section-1765750407823')?.isHidden === false);
         ok('… y ninguna obra cambió de sección', JSON.parse(fs.readFileSync(P.content, 'utf8')).every(c => !(c.sectionIds || []).includes('section-1765750760881')));
+
+        // CHP-CAT-01 B04 — alta ordinaria por los endpoints de administración (Gestión › colegio, grupo, lector).
+        section('[9] colegio, grupo y lector nuevos por el flujo administrativo ordinario');
+        const api = async (method, p, body) => { const r = await fetch(`${BASE}${p}`, { method, headers: A, body: JSON.stringify(body) }); return { status: r.status, body: await r.json().catch(() => null) }; };
+        const sch = await api('POST', '/api/schools', { name: 'Colegio Gamma' });
+        ok('alta de colegio nuevo → 201', sch.status === 201 && sch.body?.id, JSON.stringify(sch));
+        const mkGroup = (name, extra) => api('POST', '/api/groups', { name, grade: name, school: 'Colegio Gamma', type: 'course', mediatorIds: [], ...extra });
+        const gAll = await mkGroup('1A', { availableContentIds: 'all' });
+        const gInh = await mkGroup('1B', {});
+        const gOld = await mkGroup('1C', { availableContentIds: 'all', accessEndsAt: new Date(PAST).toISOString() });
+        const gSoon = await mkGroup('1D', { availableContentIds: 'all', accessStartsAt: new Date(FUTURE).toISOString() });
+        const gNone = await mkGroup('1E', { availableContentIds: [] });
+        ok('alta de grupos → 200', [gAll, gInh, gOld, gSoon, gNone].every(g => g.status === 200 && g.body?.id));
+        const mkReader = async (n, gid, colegio = 'Colegio Gamma') => {
+            const r = await api('POST', '/api/users', { email: `${n}@gamma.test`, nombre_completo: n, password: `Clave-${crypto.randomBytes(9).toString('hex')}`, roles: ['lector'], colegio, groupIds: [gid] });
+            invitedOnCreate.push(r.body?.accountStatus === 'invited' || r.body?.activationRequired === true);
+            return r.body?.id || null;
+        };
+        const invitedOnCreate = [];
+        const rAll = await mkReader('lector-all', gAll.body.id);
+        const rInh = await mkReader('lector-inh', gInh.body.id);
+        const rOld = await mkReader('lector-old', gOld.body.id);
+        const rSoon = await mkReader('lector-soon', gSoon.body.id);
+        const rNone = await mkReader('lector-none', gNone.body.id);
+        ok('alta de lectores en sus grupos', [rAll, rInh, rOld, rSoon, rNone].every(Boolean));
+        ok('la cuenta recién creada no lee hasta activarse (V9: invitación pendiente → 401)', (await catalog(rAll)).status === 401, JSON.stringify(invitedOnCreate));
+        // La activación (decisiones V9) la completa el propio lector; aquí se fija su resultado: cuenta activa.
+        const activate = (...ids) => { const us = JSON.parse(fs.readFileSync(P.users, 'utf8')); for (const u of us) if (ids.includes(u.id)) { u.accountStatus = 'active'; delete u.inviteToken; delete u.inviteExpiresAt; } write(P.users, us); };
+        activate(rAll, rInh, rOld, rSoon, rNone);
+        await sleep(1500);
+        const nAll = await catalog(rAll);
+        ok('grupo con «Acceso total» → catálogo general completo, sin asignar títulos', ['c-own', 'c-album', 'c-excl', DRAC, 'c-new'].every(id => has(nAll, id)) && await access(rAll, DRAC) && (await epub(rAll, DRAC)) === 200, JSON.stringify(nAll));
+        ok('… sin pedagogía independiente, obras no disponibles ni MÓDULO 1', !has(nAll, 'c-ped') && !has(nAll, 'c-proc') && !has(nAll, MOD1) && !(await access(rAll, MOD1)));
+        for (const [label, uid] of [['grupo heredado (sin elección)', rInh], ['grupo vencido', rOld], ['grupo aún no vigente', rSoon], ['grupo bloqueado ([])', rNone]]) {
+            const c = await catalog(uid);
+            ok(`${label} → sin catálogo ni acceso`, c.ids.length === 0 && !(await access(uid, DRAC)), JSON.stringify(c.ids));
+        }
+        const accessRulesUnchanged = fs.readFileSync(P.access, 'utf8');
+        write(P.content, [...JSON.parse(fs.readFileSync(P.content, 'utf8')), { id: 'c-later', tipo: 'libro', titulo: 'Incorporada después', autor: 'Y', status: 'disponible', publisherId: 'pub-chib' }]);
+        const later = await until(rAll, c => has(c, 'c-later'));
+        ok('obra incorporada después del alta → entra sola', has(later, 'c-later') && await access(rAll, 'c-later'), `${later.ms} ms`);
+        ok('… sin crear ni tocar reglas de acceso', fs.readFileSync(P.access, 'utf8') === accessRulesUnchanged);
+        ok('… y sigue fuera para los grupos sin habilitación', !has(await catalog(rInh), 'c-later'));
+        // Club por el modal de clubes: grupo «all» + regla de grupo sin títulos (forma de ClubFormModal).
+        const gClub = await api('POST', '/api/groups', { name: 'Club Poe', school: 'Colegio Gamma', type: 'club', mediatorIds: [], availableContentIds: 'all' });
+        await api('POST', '/api/access', { scope: 'group', scopeId: gClub.body.id, titleIds: [], collectionIds: [], expiresAt: null });
+        const rClub = await mkReader('lector-club', gClub.body.id);
+        activate(rClub); await sleep(1500);
+        ok('club «todo el catálogo» (modal de clubes) → catálogo general', has(await catalog(rClub), DRAC) && await access(rClub, DRAC));
+        // Exclusión expresa del colegio sobre un grupo nuevo habilitado.
+        const gAlfaNew = await api('POST', '/api/groups', { name: '2A', grade: '2A', school: 'Colegio Alfa', organizationId: 'org-alfa', type: 'course', mediatorIds: [], availableContentIds: 'all' });
+        const rAlfaNew = await mkReader('lector-alfa-nuevo', gAlfaNew.body.id, 'Colegio Alfa');
+        activate(rAlfaNew); await sleep(1500);
+        const cAlfaNew = await catalog(rAlfaNew);
+        ok('grupo nuevo habilitado en Colegio Alfa → catálogo general sin la obra excluida', has(cAlfaNew, DRAC) && !has(cAlfaNew, 'c-excl') && !(await access(rAlfaNew, 'c-excl')), JSON.stringify(cAlfaNew.ids));
+        ok('… y su archivo directo sigue denegado (/uploads → 403)', (await asset(rAlfaNew, '/uploads/c-excl/e.txt')) === 403);
         try { fs.chmodSync(SECRET_PATH, 0o600); fs.unlinkSync(SECRET_PATH); } catch { /* */ }
     }
 }

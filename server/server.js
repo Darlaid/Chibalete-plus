@@ -2153,8 +2153,9 @@ async function mutateLibrary(fn) {
  *
  * Alcance deliberadamente mínimo: las tres vistas de Biblioteca y, desde
  * CHP-V6-LIBRARY-VISIBILITY-01, `/api/content/my-catalog` (la autoridad de la
- * pestaña Libros: depende de identidad y de reglas que cambian). `/api/content`
- * general NO se toca, ni el edge, ni el CDN.
+ * pestaña Libros: depende de identidad y de reglas que cambian). Desde CP-3,
+ * también `/api/content`: su respuesta depende del lector (localizadores solo
+ * para lo autorizado). Ni el edge ni el CDN se tocan.
  * No cambia cuerpo, autorización ni contrato: solo añade una cabecera.
  */
 function libraryViewNoStore(req, res, next) {

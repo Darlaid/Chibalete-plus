@@ -543,6 +543,20 @@ export function isGeneralCatalogGrant(rule) {
     return typeof rule.id === 'string' && GENERAL_CATALOG_RULE_ID_PREFIXES.some(p => rule.id.startsWith(p));
 }
 
+/**
+ * CHP-CAT-01 B04: habilitación ordinaria de un grupo nuevo. «Acceso total» es la
+ * opción que la administración elige al crear o editar un curso o club
+ * (Gestión › grupo, clubes): `availableContentIds === 'all'`, dentro de la
+ * vigencia del grupo (misma regla que `isEntityActive`). Un grupo sin esa
+ * elección (heredado, bloqueado, personalizado) no concede el catálogo general.
+ */
+export function isGroupGeneralCatalogEnablement(group, now = Date.now()) {
+    if (!group || typeof group !== 'object' || group.availableContentIds !== 'all') return false;
+    if (group.accessStartsAt && now < new Date(group.accessStartsAt).getTime()) return false;
+    if (group.accessEndsAt && now > new Date(group.accessEndsAt).getTime()) return false;
+    return true;
+}
+
 /** ¿Pertenece esta obra al catálogo general? */
 export function isUniversalCatalogItem(item) {
     return !!item && typeof item === 'object' && typeof item.id === 'string' &&
@@ -638,6 +652,13 @@ export function createAccessService({ readJSON, log: logFn, normalizeUser, norma
             }
         });
 
+        // CHP-CAT-01 B04: «Acceso total» vigente en un grupo del lector (alta ordinaria).
+        const enablingGroupIds = userGroups.filter(g => isGroupGeneralCatalogEnablement(g, now)).map(g => g.id);
+        if (enablingGroupIds.length) {
+            universal = true;
+            log(`[ACCESS] General catalog via group enablement: ${enablingGroupIds.join(',')}`, 'ACCESS');
+        }
+
         // CHP-CAT-01 B01: una habilitación general concede el catálogo general
         // vigente (incluye lo incorporado después de crear la regla).
         if (universal && CONTENT_DB) {
@@ -683,7 +704,7 @@ export function createAccessService({ readJSON, log: logFn, normalizeUser, norma
             : resolveScope();
 
         // Sin reglas activas: comportamiento según fallbackMode
-        if (scopeData.appliedRules.length === 0) {
+        if (scopeData.appliedRules.length === 0 && !scopeData.universal) {
             if (fallbackMode === 'restricted') {
                 log(`[ACCESS] user ${userId} → content ${contentId} → DENIED via SCOPE_NO_RULES (restricted mode)`, 'ACCESS');
                 return { allowed: false, legacyFallback: false, via: 'SCOPE_NO_RULES', reason: 'Sin reglas activas y modo restringido activo.' };
